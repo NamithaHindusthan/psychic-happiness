@@ -40,6 +40,11 @@ describe('dataErrorMessage', () => {
     expect(dataErrorMessage({ code: '23505', message: 'dup' })).toMatch(/already exists/);
     expect(dataErrorMessage({ message: 'You cannot change your own role.' })).toMatch(/own role/);
     expect(dataErrorMessage({ message: 'not admin' })).toMatch(/Only admins/);
+    expect(dataErrorMessage({ code: '42501', message: 'not admin' })).toMatch(/Only admins/);
+    expect(dataErrorMessage({ code: 'P0001', message: 'Set a reviewer before sending this task for review.' })).toBe(
+      'Set a reviewer before sending this task for review.',
+    );
+    expect(dataErrorMessage({ code: '42501', message: 'Only the reviewer can approve or send back this task.' })).toMatch(/Only the reviewer/);
     expect(dataErrorMessage({ message: 'Failed to fetch' })).toMatch(/connection/);
   });
 });

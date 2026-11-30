@@ -112,6 +112,12 @@ export function dataErrorMessage(error: ErrorLike): string {
   if (message.includes('network request failed') || message.includes('failed to fetch')) {
     return MESSAGES.network;
   }
+  if (message === 'not admin') return 'Only admins can do that.';
+  // Our own rule messages from the database (review rules etc.) are written for people: show them.
+  if (code === 'P0001' && error.message) return error.message;
+  if (code === '42501' && error.message && !/row-level security|permission denied|^not admin$/i.test(error.message)) {
+    return error.message;
+  }
   if (code === '42501' || message.includes('row-level security') || message.includes('permission denied')) {
     return 'You do not have permission to do that.';
   }

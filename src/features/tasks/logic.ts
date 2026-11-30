@@ -1,0 +1,186 @@
+import { todayISO } from '@/lib/dates';
+
+import type { Task, TaskPriority, TaskStatus } from './types';
+
+export const PRIORITY_RANK: Record<TaskPriority, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
+
+export function isOverdue(task: Pick<Task, 'due_date' | 'status'>, today: string = todayISO()): boolean {
+  return !!task.due_date && task.status !== 'done' && task.due_date < today;
+}
+
+export type Scope = 'mine' | 'created' | 'review' | 'overdue' | 'all';
+
+export const SCOPE_LABEL: Record<Scope, string> = {
+  mine: 'My tasks',
+  created: 'Assigned by me',
+  review: 'To review',
+  overdue: 'Overdue',
+  all: 'All',
+};
+
+export type Filters = {
+  scope: Scope;
+  search: string;
+  statuses: TaskStatus[];
+  priorities: TaskPriority[];
+  assigneeId: string | null;
+  label: string | null;
+  projectId: string | null;
+  hideDone: boolean;
+};
+
+export const DEFAULT_FILTERS: Filters = {
+  scope: 'mine',
+  search: '',
+  statuses: [],
+  priorities: [],
+  assigneeId: null,
+  label: null,
+  projectId: null,
+  hideDone: true,
+};
+
+/** Number of narrowing filters on top of the scope (for the badge on the filter button). */
+export function activeFilterCount(f: Filters): number {
+  return (
+    (f.statuses.length ? 1 : 0) +
+    (f.priorities.length ? 1 : 0) +
+    (f.assigneeId ? 1 : 0) +
+    (f.label ? 1 : 0) +
+    (f.projectId ? 1 : 0) +
+    (f.search.trim() ? 1 : 0)
+  );
+}
+
+export function matchesScope(task: Task, scope: Scope, me: string, today: string): boolean {
+  switch (scope) {
+    case 'mine':
+      return task.assignee_ids.includes(me);
+    case 'created':
+      // Tasks I created that are handed to someone else.
+      return task.created_by === me && task.assignee_ids.some((id) => id !== me);
+    case 'review':
+      return task.reviewer_id === me && task.status === 'in_review';
+    case 'overdue':
+      return isOverdue(task, today) && (task.assignee_ids.includes(me) || task.created_by === me);
+    case 'all':
+      return true;
+  }
+}
+
+export function filterTasks(tasks: Task[], f: Filters, me: string, today: string = todayISO()): Task[] {
+  const needle = f.search.trim().toLowerCase();
+  return tasks.filter((t) => {
+    if (!matchesScope(t, f.scope, me, today)) return false;
+    // Scopes that are about finished work or reviews should not hide those tasks.
+    if (f.hideDone && t.status === 'done' && f.scope !== 'all' && f.scope !== 'review') return false;
+    if (f.hideDone && t.status === 'done' && f.scope === 'all' && f.statuses.length === 0) return false;
+    if (f.statuses.length && !f.statuses.includes(t.status)) return false;
+    if (f.priorities.length && !f.priorities.includes(t.priority)) return false;
+    if (f.assigneeId && !t.assignee_ids.includes(f.assigneeId)) return false;
+    if (f.label && !t.labels.includes(f.label)) return false;
+    if (f.projectId && t.project_id !== f.projectId) return false;
+    if (needle) {
+      const hay = `${t.title} ${t.description} ${t.labels.join(' ')}`.toLowerCase();
+      if (!hay.includes(needle)) return false;
+    }
+    return true;
+  });
+}
+
+/** Overdue first, then by due date, then priority, then newest. Tasks without a date go last. */
+export function sortTasks(tasks: Task[]): Task[] {
+  return [...tasks].sort((a, b) => {
+    const ad = a.due_date ?? '9999-12-31';
+    const bd = b.due_date ?? '9999-12-31';
+    if (ad !== bd) return ad < bd ? -1 : 1;
+    const pr = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+    if (pr !== 0) return pr;
+    return a.created_at < b.created_at ? 1 : -1;
+  });
+}
+
+export function allLabels(tasks: Task[]): string[] {
+  const set = new Set<string>();
+  tasks.forEach((t) => t.labels.forEach((l) => set.add(l)));
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
+export type DashboardCounts = {
+  myOpen: number;
+  overdue: number;
+  toReview: number;
+  dueThisWeek: number;
+  doneThisWeek: number;
+};
+
+export function dashboardCounts(tasks: Task[], me: string, today: string = todayISO()): DashboardCounts {
+  const weekEnd = addDaysISO(today, 7);
+  const weekStart = addDaysISO(today, -7);
+  let myOpen = 0;
+  let overdue = 0;
+  let toReview = 0;
+  let dueThisWeek = 0;
+  let doneThisWeek = 0;
+  for (const t of tasks) {
+    const mine = t.assignee_ids.includes(me);
+    if (mine && t.status !== 'done') myOpen += 1;
+    if (mine && isOverdue(t, today)) overdue += 1;
+    if (t.reviewer_id === me && t.status === 'in_review') toReview += 1;
+    if (mine && t.status !== 'done' && t.due_date && t.due_date >= today && t.due_date <= weekEnd) dueThisWeek += 1;
+    if (mine && t.status === 'done' && t.completed_at && t.completed_at.slice(0, 10) >= weekStart) doneThisWeek += 1;
+  }
+  return { myOpen, overdue, toReview, dueThisWeek, doneThisWeek };
+}
+
+export function upcomingFor(tasks: Task[], me: string, today: string = todayISO(), limit = 6): Task[] {
+  return sortTasks(tasks.filter((t) => t.assignee_ids.includes(me) && t.status !== 'done' && t.due_date)).slice(0, limit);
+}
+
+export function tasksByStatus(tasks: Task[]): Record<TaskStatus, Task[]> {
+  const out: Record<TaskStatus, Task[]> = { todo: [], in_progress: [], in_review: [], done: [] };
+  for (const t of sortTasks(tasks)) out[t.status].push(t);
+  return out;
+}
+
+export function tasksByDay(tasks: Task[]): Record<string, Task[]> {
+  const out: Record<string, Task[]> = {};
+  for (const t of tasks) {
+    if (!t.due_date) continue;
+    (out[t.due_date] ??= []).push(t);
+  }
+  return out;
+}
+
+export function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  const first = parts[0]![0] ?? '';
+  const last = parts.length > 1 ? (parts[parts.length - 1]![0] ?? '') : '';
+  return (first + last).toUpperCase();
+}
+
+/** Which transitions the UI offers, mirroring the database rules (the database is the real gatekeeper). */
+export function allowedStatusMoves(
+  task: Pick<Task, 'status' | 'reviewer_id'>,
+  me: string,
+  isAdmin: boolean,
+): TaskStatus[] {
+  const privileged = isAdmin || (task.reviewer_id !== null && task.reviewer_id === me);
+  return STATUS_ORDER.filter((s) => {
+    if (s === task.status) return false;
+    if (s === 'in_review' && !task.reviewer_id) return false;
+    if (task.status === 'in_review' && !privileged) return false;
+    if (s === 'done' && task.status !== 'in_review' && task.reviewer_id && !privileged) return false;
+    return true;
+  });
+}
+
+const STATUS_ORDER: TaskStatus[] = ['todo', 'in_progress', 'in_review', 'done'];
+
+function addDaysISO(value: string, days: number): string {
+  const [y, m, d] = value.split('-').map(Number) as [number, number, number];
+  const dt = new Date(y, m - 1, d + days);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
+}

@@ -7,17 +7,17 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "backgroundColor": "#FBF6F8",
+    "backgroundColor": "#F6F4EC",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#FBF6F8"
+      "backgroundColor": "#F6F4EC"
     },
     "android": {
       "package": "com.tasknest.app",
       "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#5B2A52",
+        "backgroundColor": "#323D25",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -33,9 +33,9 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 160,
           "resizeMode": "contain",
-          "backgroundColor": "#FBF6F8",
+          "backgroundColor": "#F6F4EC",
           "dark": {
-            "backgroundColor": "#161018"
+            "backgroundColor": "#12150E"
           }
         }
       ],

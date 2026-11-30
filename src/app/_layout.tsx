@@ -1,8 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
+import { AppState, type AppStateStatus } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ConfigErrorScreen, LoadingScreen, ProfileErrorScreen } from '@/components/StatusScreens';
@@ -11,6 +12,11 @@ import { AuthProvider, useAuth } from '@/providers/AuthProvider';
 import { ThemeProvider, useTheme } from '@/providers/ThemeProvider';
 
 void SplashScreen.preventAutoHideAsync();
+
+// Refresh lists when the app comes back to the foreground.
+AppState.addEventListener('change', (state: AppStateStatus) => {
+  focusManager.setFocused(state === 'active');
+});
 
 function RootNavigator() {
   const { status, recovering } = useAuth();
@@ -46,7 +52,7 @@ export default function RootLayout() {
   const [queryClient] = useState(
     () =>
       new QueryClient({
-        defaultOptions: { queries: { retry: 1, staleTime: 30_000, refetchOnWindowFocus: false } },
+        defaultOptions: { queries: { retry: 1, staleTime: 20_000 } },
       }),
   );
 

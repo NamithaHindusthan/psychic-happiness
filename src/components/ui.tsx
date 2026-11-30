@@ -211,7 +211,125 @@ export function Pill({ label, tone = 'neutral' }: { label: string; tone?: 'neutr
   );
 }
 
+export function Chip({
+  label,
+  selected,
+  onPress,
+  color,
+}: {
+  label: string;
+  selected?: boolean;
+  onPress?: () => void;
+  color?: string;
+}) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: !!selected }}
+      style={[
+        styles.chip,
+        {
+          backgroundColor: selected ? colors.primary : colors.surface,
+          borderColor: selected ? colors.primary : colors.border,
+        },
+      ]}
+    >
+      {color ? <View style={[styles.dot, { backgroundColor: color }]} /> : null}
+      <Text style={{ color: selected ? colors.onPrimary : colors.text, fontWeight: '600', fontSize: 14 }}>{label}</Text>
+    </Pressable>
+  );
+}
+
+export function Segmented<T extends string>({
+  options,
+  value,
+  onChange,
+}: {
+  options: { value: T; label: string }[];
+  value: T;
+  onChange: (v: T) => void;
+}) {
+  const { colors } = useTheme();
+  return (
+    <View style={[styles.segmented, { backgroundColor: colors.surfaceAlt }]}>
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <Pressable
+            key={o.value}
+            onPress={() => onChange(o.value)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: on }}
+            style={[styles.segment, on && { backgroundColor: colors.surface }]}
+          >
+            <Text style={{ color: on ? colors.text : colors.textMuted, fontWeight: '700', fontSize: 14 }}>{o.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function EmptyState({ icon, title, hint }: { icon: keyof typeof Ionicons.glyphMap; title: string; hint?: string }) {
+  const { colors } = useTheme();
+  return (
+    <View style={styles.empty}>
+      <View style={[styles.emptyIcon, { backgroundColor: colors.accentSoft }]}>
+        <Ionicons name={icon} size={28} color={colors.primary} />
+      </View>
+      <Text style={{ color: colors.text, fontSize: 17, fontWeight: '700', marginTop: spacing.md }}>{title}</Text>
+      {hint ? (
+        <Text style={{ color: colors.textMuted, textAlign: 'center', marginTop: spacing.xs, lineHeight: 20 }}>{hint}</Text>
+      ) : null}
+    </View>
+  );
+}
+
+export function Fab({ onPress, label }: { onPress: () => void; label: string }) {
+  const { colors } = useTheme();
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={({ pressed }) => [
+        styles.fab,
+        { backgroundColor: pressed ? colors.primaryPressed : colors.primary },
+      ]}
+    >
+      <Ionicons name="add" size={30} color={colors.onPrimary} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.md + 2,
+    minHeight: 36,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+  },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  segmented: { flexDirection: 'row', borderRadius: radius.md, padding: 3 },
+  segment: { flex: 1, minHeight: 36, borderRadius: radius.md - 3, alignItems: 'center', justifyContent: 'center' },
+  empty: { alignItems: 'center', paddingVertical: spacing.xxl, paddingHorizontal: spacing.xl },
+  emptyIcon: { width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' },
+  fab: {
+    position: 'absolute',
+    right: spacing.xl,
+    bottom: spacing.xl,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    alignItems: 'center',
+    justifyContent: 'center',
+    elevation: 6,
+  },
   brand: { alignItems: 'center', marginBottom: spacing.xl, marginTop: spacing.lg },
   logo: { width: 60, height: 60, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   brandName: { fontSize: 34, fontWeight: '700', marginTop: spacing.md, letterSpacing: 0.3 },

@@ -118,3 +118,17 @@ export function useUpdateMyName() {
     },
   });
 }
+
+/** Everyone on the team, with quick lookups. Removed members are kept for names on old tasks. */
+export function useDirectory() {
+  const query = useMembers();
+  const all = query.data ?? [];
+  const byId = new Map(all.map((p) => [p.id, p] as const));
+  return {
+    ...query,
+    all,
+    active: all.filter((p) => p.is_active),
+    byId,
+    nameOf: (id: string | null | undefined) => (id ? (byId.get(id)?.full_name || byId.get(id)?.email || 'Someone') : ''),
+  };
+}

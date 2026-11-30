@@ -2,7 +2,7 @@ import Constants from 'expo-constants';
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 
-import { Banner, Body, Button, Card, Pill, Screen, TextField, Title } from '@/components/ui';
+import { Banner, Body, Button, Card, Pill, Screen, Segmented, TextField, Title } from '@/components/ui';
 import { useUpdateMyName } from '@/features/people/api';
 import { validateFullName } from '@/lib/validation';
 import { useAuth } from '@/providers/AuthProvider';
@@ -10,7 +10,7 @@ import { useTheme } from '@/providers/ThemeProvider';
 
 export default function ProfileScreen() {
   const { profile, setProfile, signOut, isAdmin } = useAuth();
-  const { colors } = useTheme();
+  const { colors, mode, setMode } = useTheme();
   const update = useUpdateMyName();
   const [name, setName] = useState(profile?.full_name ?? '');
   const [error, setError] = useState<string | null>(null);
@@ -46,6 +46,22 @@ export default function ProfileScreen() {
           <Text style={{ color: colors.text, fontWeight: '700', fontSize: 16 }}>Role</Text>
           <Pill label={isAdmin ? 'Admin' : 'Member'} tone="accent" />
         </View>
+      </Card>
+
+      <Card>
+        <Text style={{ color: colors.text, fontWeight: '700', fontSize: 16, marginBottom: 10 }}>Appearance</Text>
+        <Segmented
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'light', label: 'Light' },
+            { value: 'dark', label: 'Dark' },
+            { value: 'system', label: 'System' },
+          ]}
+        />
+        <Text style={{ color: colors.textMuted, fontSize: 13, marginTop: 8 }}>
+          {mode === 'system' ? 'Follows your phone setting.' : `Always ${mode}.`}
+        </Text>
       </Card>
 
       {saved ? <Banner kind="success">Name saved.</Banner> : null}

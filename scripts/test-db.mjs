@@ -326,6 +326,244 @@ await check('helper functions are not callable by anonymous visitors', async () 
   });
 });
 
+
+// =====================================================================
+// Stage 2: projects, tasks, review flow, comments, activity
+// =====================================================================
+console.log('\nTasks: basics');
+
+await db.exec(`insert into public.invites (email) values ('zed@example.com'), ('gone@example.com')`);
+const zedId = (await signUp('zed@example.com', 'Zed Member')).rows[0].id;
+const goneId = (await signUp('gone@example.com', 'Gone Member')).rows[0].id;
+await as(adminId, () => db.query(`select public.admin_set_member_access($1, false)`, [goneId]));
+
+let projectId;
+let taskId;
+const q = (sql, params) => db.query(sql, params);
+const activityActions = async (id) =>
+  (await q(`select action from public.activity where task_id = $1 order by id`, [id])).rows.map((r) => r.action);
+
+await check('member creates a project and a task; creator is filled in; creation is logged', async () => {
+  await as(miaId, async () => {
+    projectId = (await q(`insert into public.projects (name, color) values ('Website', '#5B2A52') returning id`)).rows[0].id;
+    const t = (await q(
+      `insert into public.tasks (project_id, title, priority, due_date) values ($1, 'Write homepage', 'high', '2030-01-10') returning id, status, created_by`,
+      [projectId],
+    )).rows[0];
+    taskId = t.id;
+    assert(t.status === 'todo', `status ${t.status}`);
+    assert(t.created_by === miaId, 'created_by');
+  });
+  assert((await activityActions(taskId)).join() === 'created', 'activity');
+});
+
+await check('status cannot be chosen at creation, and creator cannot be forged', async () => {
+  await as(miaId, async () => {
+    await rejects(q(`insert into public.tasks (project_id, title, status) values ($1, 'x', 'done')`, [projectId]), /permission denied/i);
+    await rejects(q(`insert into public.tasks (project_id, title, created_by) values ($1, 'x', $2)`, [projectId, zedId]), /permission denied/i);
+  });
+});
+
+await check('start date must not be after due date; empty titles are rejected', async () => {
+  await as(miaId, async () => {
+    await rejects(q(`insert into public.tasks (project_id, title, start_date, due_date) values ($1, 'x', '2030-02-02', '2030-02-01')`, [projectId]), /check/i);
+    await rejects(q(`insert into public.tasks (project_id, title) values ($1, '   ')`, [projectId]), /check/i);
+  });
+});
+
+await check('assigning logs activity; inactive people cannot be assigned', async () => {
+  await as(miaId, async () => {
+    await q(`insert into public.task_assignees (task_id, user_id) values ($1, $2)`, [taskId, zedId]);
+    await rejects(q(`insert into public.task_assignees (task_id, user_id) values ($1, $2)`, [taskId, goneId]), /row-level security/i);
+  });
+  assert((await activityActions(taskId)).includes('assigned'), 'assigned not logged');
+});
+
+await check('edits are logged (priority, due date, title)', async () => {
+  await as(zedId, () => q(`update public.tasks set priority = 'urgent', due_date = '2030-01-12', title = 'Write the homepage' where id = $1`, [taskId]));
+  const a = await activityActions(taskId);
+  for (const k of ['priority', 'due_date', 'title']) assert(a.includes(k), `${k} not logged`);
+});
+
+console.log('\nTasks: review flow');
+
+await check('cannot send for review without a reviewer', async () => {
+  await as(zedId, () => rejects(q(`update public.tasks set status = 'in_review' where id = $1`, [taskId]), /Set a reviewer/));
+});
+
+await check('assignee sends the task for review once a reviewer is set', async () => {
+  await as(zedId, async () => {
+    await q(`update public.tasks set reviewer_id = $2, status = 'in_review' where id = $1`, [taskId, miaId]);
+  });
+  const t = (await q(`select status from public.tasks where id = $1`, [taskId])).rows[0];
+  assert(t.status === 'in_review', t.status);
+});
+
+await check('only the reviewer (or an admin) can approve, send back or pull a task out of review', async () => {
+  await as(zedId, async () => {
+    await rejects(q(`update public.tasks set status = 'done' where id = $1`, [taskId]), /Only the reviewer/);
+    await rejects(q(`update public.tasks set status = 'in_progress' where id = $1`, [taskId]), /Only the reviewer/);
+    await rejects(q(`select public.review_task($1, true, '')`, [taskId]), /Only the reviewer/);
+  });
+});
+
+await check('sending back needs a comment, then moves to In Progress and records the feedback', async () => {
+  await as(miaId, async () => {
+    await rejects(q(`select public.review_task($1, false, '   ')`, [taskId]), /Add a comment/);
+    await q(`select public.review_task($1, false, 'Please fix the hero image')`, [taskId]);
+  });
+  const t = (await q(`select status from public.tasks where id = $1`, [taskId])).rows[0];
+  assert(t.status === 'in_progress', t.status);
+  const c = (await q(`select kind, body, author_id from public.comments where task_id = $1`, [taskId])).rows[0];
+  assert(c.kind === 'review_feedback' && c.body === 'Please fix the hero image' && c.author_id === miaId, JSON.stringify(c));
+  assert((await activityActions(taskId)).includes('review_sent_back'), 'not logged');
+});
+
+await check('a task that is not in review cannot be reviewed', async () => {
+  await as(miaId, () => rejects(q(`select public.review_task($1, true, '')`, [taskId]), /not waiting for review/));
+});
+
+await check('approving moves the task to Done, sets completed_at and logs it', async () => {
+  await as(zedId, () => q(`update public.tasks set status = 'in_review' where id = $1`, [taskId]));
+  await as(miaId, () => q(`select public.review_task($1, true, '')`, [taskId]));
+  const t = (await q(`select status, completed_at from public.tasks where id = $1`, [taskId])).rows[0];
+  assert(t.status === 'done' && t.completed_at !== null, JSON.stringify(t));
+  const kinds = (await q(`select kind from public.comments where task_id = $1 order by created_at, id`, [taskId])).rows.map((r) => r.kind);
+  assert(kinds.includes('review_approved'), kinds.join());
+  assert((await activityActions(taskId)).includes('review_approved'), 'not logged');
+});
+
+await check('reopening a finished task clears completed_at', async () => {
+  await as(zedId, () => q(`update public.tasks set status = 'todo' where id = $1`, [taskId]));
+  const t = (await q(`select completed_at from public.tasks where id = $1`, [taskId])).rows[0];
+  assert(t.completed_at === null, 'completed_at should be cleared');
+});
+
+await check('a task with a reviewer cannot skip review; reviewer and admin can', async () => {
+  await as(zedId, () => rejects(q(`update public.tasks set status = 'done' where id = $1`, [taskId]), /needs a review/));
+  await as(adminId, () => q(`update public.tasks set status = 'done' where id = $1`, [taskId]));
+  await as(zedId, () => q(`update public.tasks set status = 'todo' where id = $1`, [taskId]));
+  await as(miaId, () => q(`update public.tasks set status = 'done' where id = $1`, [taskId]));
+});
+
+await check('a task without a reviewer can be finished by anyone', async () => {
+  let id;
+  await as(zedId, async () => {
+    id = (await q(`insert into public.tasks (project_id, title) values ($1, 'Quick one') returning id`, [projectId])).rows[0].id;
+    await q(`update public.tasks set status = 'done' where id = $1`, [id]);
+  });
+  assert((await q(`select status from public.tasks where id = $1`, [id])).rows[0].status === 'done');
+});
+
+await check('during review only reviewer / creator / admin may swap the reviewer', async () => {
+  let id;
+  await as(miaId, async () => {
+    id = (await q(`insert into public.tasks (project_id, title, reviewer_id) values ($1, 'Needs eyes', $2) returning id`, [projectId, zedId])).rows[0].id;
+    await q(`update public.tasks set status = 'in_review' where id = $1`, [id]);
+  });
+  await as(goneId, async () => {}); // (removed user does nothing; see below)
+  await db.exec(`insert into public.invites (email) values ('third@example.com')`);
+  const thirdId = (await signUp('third@example.com', 'Third')).rows[0].id;
+  await as(thirdId, () => rejects(q(`update public.tasks set reviewer_id = $2 where id = $1`, [id, thirdId]), /Only the reviewer, the creator/));
+  await as(miaId, () => q(`update public.tasks set reviewer_id = $2 where id = $1`, [id, thirdId])); // creator may
+});
+
+console.log('\nTasks: checklist, comments, deleting');
+
+await check('checklist items can be added, ticked and removed', async () => {
+  await as(miaId, async () => {
+    const id = (await q(`insert into public.checklist_items (task_id, title, position) values ($1, 'Draft copy', 1) returning id`, [taskId])).rows[0].id;
+    await q(`update public.checklist_items set done = true where id = $1`, [id]);
+    assert((await q(`select done from public.checklist_items where id = $1`, [id])).rows[0].done === true);
+    await q(`delete from public.checklist_items where id = $1`, [id]);
+  });
+});
+
+await check('comments: author is forced to the caller, kind cannot be forged, no editing', async () => {
+  await as(zedId, async () => {
+    const c = (await q(`insert into public.comments (task_id, body) values ($1, 'Looks good') returning author_id, kind`, [taskId])).rows[0];
+    assert(c.author_id === zedId && c.kind === 'comment', JSON.stringify(c));
+    await rejects(q(`insert into public.comments (task_id, body, author_id) values ($1, 'fake', $2)`, [taskId, miaId]), /permission denied/i);
+    await rejects(q(`insert into public.comments (task_id, body, kind) values ($1, 'fake', 'review_approved')`, [taskId]), /permission denied/i);
+    await rejects(q(`update public.comments set body = 'edited' where author_id = $1`, [zedId]), /permission denied/i);
+  });
+});
+
+await check('comments: you can delete your own, not others; admin can delete any', async () => {
+  await as(zedId, async () => {
+    const mine = await q(`delete from public.comments where author_id = $1 and kind = 'comment' returning id`, [zedId]);
+    assert(mine.rows.length >= 1, 'could not delete own');
+  });
+  await as(miaId, async () => { await q(`insert into public.comments (task_id, body) values ($1, 'mia says hi')`, [taskId]); });
+  await as(zedId, async () => {
+    const other = await q(`delete from public.comments where author_id = $1 returning id`, [miaId]);
+    assert(other.rows.length === 0, 'deleted someone else\'s comment');
+  });
+  await as(adminId, async () => {
+    const adm = await q(`delete from public.comments where author_id = $1 and kind = 'comment' returning id`, [miaId]);
+    assert(adm.rows.length === 1, 'admin could not delete');
+  });
+});
+
+await check('nobody can write to the activity log directly', async () => {
+  await as(adminId, async () => {
+    await rejects(q(`insert into public.activity (task_id, action) values ($1, 'forged')`, [taskId]), /permission denied/i);
+    await rejects(q(`delete from public.activity`), /permission denied/i);
+    await rejects(q(`select public.log_activity($1, 'forged')`, [taskId]), /permission denied/i);
+  });
+});
+
+await check('only the creator or an admin can delete a task (assignees cascade without errors)', async () => {
+  await as(zedId, async () => {
+    const r = await q(`delete from public.tasks where id = $1 returning id`, [taskId]);
+    assert(r.rows.length === 0, 'non-creator deleted a task');
+  });
+  await as(miaId, async () => {
+    const r = await q(`delete from public.tasks where id = $1 returning id`, [taskId]);
+    assert(r.rows.length === 1, 'creator could not delete');
+  });
+  assert((await q(`select count(*)::int as n from public.task_assignees where task_id = $1`, [taskId])).rows[0].n === 0, 'assignees remain');
+});
+
+await check('only the creator or an admin can delete a project', async () => {
+  await as(zedId, async () => {
+    const r = await q(`delete from public.projects where id = $1 returning id`, [projectId]);
+    assert(r.rows.length === 0, 'non-creator deleted a project');
+  });
+  await as(adminId, async () => {
+    const r = await q(`delete from public.projects where id = $1 returning id`, [projectId]);
+    assert(r.rows.length === 1, 'admin could not delete a project');
+  });
+});
+
+console.log('\nTasks: access control');
+
+await check('anonymous visitors cannot read or write any task data', async () => {
+  await as('anon', async () => {
+    for (const t of ['projects', 'tasks', 'task_assignees', 'checklist_items', 'comments', 'activity']) {
+      await rejects(q(`select * from public.${t}`), /permission denied/i);
+    }
+    await rejects(q(`select public.review_task(gen_random_uuid(), true, '')`), /permission denied/i);
+  });
+});
+
+await check('a removed member sees nothing and can change nothing', async () => {
+  let pid;
+  await as(adminId, async () => {
+    pid = (await q(`insert into public.projects (name) values ('Secret plans') returning id`)).rows[0].id;
+    await q(`insert into public.tasks (project_id, title) values ($1, 'Hidden task')`, [pid]);
+  });
+  await as(goneId, async () => {
+    for (const t of ['projects', 'tasks', 'activity']) {
+      const r = await q(`select count(*)::int as n from public.${t}`);
+      assert(r.rows[0].n === 0, `removed user saw ${r.rows[0].n} rows in ${t}`);
+    }
+    await rejects(q(`insert into public.projects (name) values ('nope')`), /row-level security/i);
+    await rejects(q(`insert into public.tasks (project_id, title) values ($1, 'nope')`, [pid]), /row-level security/i);
+    await rejects(q(`select public.review_task(gen_random_uuid(), true, '')`), /not admin|permission/i);
+  });
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) {
   console.log(`Failed: ${failures.join('; ')}`);

@@ -14,6 +14,9 @@ You already created the project. Now configure it.
 1. In your Supabase project, open **SQL Editor → New query**.
 2. Open `supabase/migrations/001_auth_profiles.sql` from this repo on GitHub, tap **Copy raw file**, paste it into the editor and tap **Run**. You should see "Success. No rows returned".
 
+### 1a-2. Stage 2 update (projects, tasks, calendar)
+If you already ran `001`, also run `supabase/migrations/002_projects_tasks.sql` the same way (SQL Editor, paste, Run). It only adds new things.
+
 ### 1b. Make yourself the first admin
 1. Open `supabase/first_admin.sql` on GitHub, copy it, and paste into a **New query**.
 2. Replace `you@example.com` with **your real email** (keep the quotes) and tap **Run**.
@@ -121,3 +124,16 @@ Ask me and I will generate the key and give you three values to paste as GitHub 
 6. **Forgot password**: request a code, enter it, set a new password, sign in with it.
 7. People tab → invite a second email → on another phone (or after sign-out) create an account with it. It should work. Try an email you did **not** invite: it should say it has not been invited.
 8. As admin, **Remove access** for that person. They should be signed out the next time they open the app, and cannot sign in again.
+
+
+## Theme
+Colours are deep olive `#323D25` with cream, brass and sage. Profile > Appearance lets you pick Light (default), Dark or System; the choice is remembered.
+
+## Stage 2 test checklist
+1. Projects: create one (Profile or Tasks > Projects).
+2. New task: title, project, assignee, reviewer, priority, dates, labels, checklist.
+3. Open it: change status, add a comment, check Activity.
+4. Reviewer: move to In Review, then approve or request changes as the reviewer.
+5. Board: long-press a card and drag to another column.
+6. Calendar: tap a day with tasks. Filters and search on the Tasks tab.
+7. Profile > Appearance: switch Dark, close and reopen the app.
