@@ -433,8 +433,8 @@ await check('approving moves the task to Done, sets completed_at and logs it', a
   assert((await activityActions(taskId)).includes('review_approved'), 'not logged');
 });
 
-await check('reopening a finished task clears completed_at', async () => {
-  await as(zedId, () => q(`update public.tasks set status = 'todo' where id = $1`, [taskId]));
+await check('reopening a finished task (admin) clears completed_at', async () => {
+  await as(adminId, () => q(`update public.tasks set status = 'todo' where id = $1`, [taskId]));
   const t = (await q(`select completed_at from public.tasks where id = $1`, [taskId])).rows[0];
   assert(t.completed_at === null, 'completed_at should be cleared');
 });
@@ -442,7 +442,7 @@ await check('reopening a finished task clears completed_at', async () => {
 await check('a task with a reviewer cannot skip review; reviewer and admin can', async () => {
   await as(zedId, () => rejects(q(`update public.tasks set status = 'done' where id = $1`, [taskId]), /needs a review/));
   await as(adminId, () => q(`update public.tasks set status = 'done' where id = $1`, [taskId]));
-  await as(zedId, () => q(`update public.tasks set status = 'todo' where id = $1`, [taskId]));
+  await as(adminId, () => q(`update public.tasks set status = 'todo' where id = $1`, [taskId]));
   await as(miaId, () => q(`update public.tasks set status = 'done' where id = $1`, [taskId]));
 });
 
@@ -466,6 +466,101 @@ await check('during review only reviewer / creator / admin may swap the reviewer
   const thirdId = (await signUp('third@example.com', 'Third')).rows[0].id;
   await as(thirdId, () => rejects(q(`update public.tasks set reviewer_id = $2 where id = $1`, [id, thirdId]), /Only the reviewer, the creator/));
   await as(miaId, () => q(`update public.tasks set reviewer_id = $2 where id = $1`, [id, thirdId])); // creator may
+});
+
+console.log('\nTasks: Done is locked, reopen requests');
+
+await check('a member cannot move a Done task out of Done', async () => {
+  // taskId is Done at this point
+  assert((await q(`select status from public.tasks where id = $1`, [taskId])).rows[0].status === 'done');
+  await as(zedId, () => rejects(q(`update public.tasks set status = 'in_progress' where id = $1`, [taskId]), /Ask an admin to reopen/));
+  await as(miaId, () => rejects(q(`update public.tasks set status = 'todo' where id = $1`, [taskId]), /Ask an admin to reopen/));
+});
+
+await check('request_reopen needs a reason, a Done task, and works once', async () => {
+  await as(zedId, async () => {
+    await rejects(q(`select public.request_reopen($1, '   ')`, [taskId]), /why this task needs/);
+    await q(`select public.request_reopen($1, 'Found a typo in the copy')`, [taskId]);
+    await rejects(q(`select public.request_reopen($1, 'again')`, [taskId]), /already waiting/);
+  });
+  const r = (await q(`select status, requested_by, reason from public.reopen_requests where task_id = $1`, [taskId])).rows[0];
+  assert(r.status === 'pending' && r.requested_by === zedId && r.reason === 'Found a typo in the copy', JSON.stringify(r));
+  assert((await activityActions(taskId)).includes('reopen_requested'), 'not logged');
+  let open;
+  await as(zedId, async () => {
+    open = (await q(`insert into public.tasks (project_id, title) values ($1, 'Still open') returning id`, [projectId])).rows[0].id;
+    await rejects(q(`select public.request_reopen($1, 'why')`, [open]), /Only a finished task/);
+  });
+});
+
+await check('requests cannot be written directly or forged', async () => {
+  await as(zedId, async () => {
+    await rejects(q(`insert into public.reopen_requests (task_id, reason, status) values ($1, 'x', 'approved')`, [taskId]), /permission denied/);
+    await rejects(q(`update public.reopen_requests set status = 'approved'`), /permission denied/);
+  });
+});
+
+await check('only an admin can decide; a member cannot approve their own request', async () => {
+  const id = (await q(`select id from public.reopen_requests where task_id = $1 and status = 'pending'`, [taskId])).rows[0].id;
+  await as(zedId, () => rejects(q(`select public.decide_reopen($1, true, '')`, [id]), /Only admins/));
+  await as(miaId, () => rejects(q(`select public.decide_reopen($1, true, '')`, [id]), /Only admins/));
+  assert((await q(`select status from public.tasks where id = $1`, [taskId])).rows[0].status === 'done');
+});
+
+await check('denying keeps the task Done and records the answer', async () => {
+  const id = (await q(`select id from public.reopen_requests where task_id = $1 and status = 'pending'`, [taskId])).rows[0].id;
+  await as(adminId, () => q(`select public.decide_reopen($1, false, 'Copy is final')`, [id]));
+  const r = (await q(`select status, decided_by, decision_note from public.reopen_requests where id = $1`, [id])).rows[0];
+  assert(r.status === 'denied' && r.decided_by === adminId && r.decision_note === 'Copy is final', JSON.stringify(r));
+  assert((await q(`select status from public.tasks where id = $1`, [taskId])).rows[0].status === 'done');
+  await as(adminId, () => rejects(q(`select public.decide_reopen($1, true, '')`, [id]), /already been answered/));
+  assert((await activityActions(taskId)).includes('reopen_denied'), 'not logged');
+});
+
+await check('approving reopens the task to In Progress and clears completed_at', async () => {
+  await as(miaId, () => q(`select public.request_reopen($1, 'Client changed their mind')`, [taskId]));
+  const id = (await q(`select id from public.reopen_requests where task_id = $1 and status = 'pending'`, [taskId])).rows[0].id;
+  await as(adminId, () => q(`select public.decide_reopen($1, true, 'ok')`, [id]));
+  const t = (await q(`select status, completed_at from public.tasks where id = $1`, [taskId])).rows[0];
+  assert(t.status === 'in_progress' && t.completed_at === null, JSON.stringify(t));
+  assert((await q(`select status from public.reopen_requests where id = $1`, [id])).rows[0].status === 'approved');
+  assert((await activityActions(taskId)).includes('reopen_approved'), 'not logged');
+});
+
+await check('an admin reopening directly closes a waiting request', async () => {
+  await as(adminId, () => q(`update public.tasks set status = 'done' where id = $1`, [taskId]));
+  await as(zedId, () => q(`select public.request_reopen($1, 'One more thing')`, [taskId]));
+  await as(adminId, () => q(`update public.tasks set status = 'todo' where id = $1`, [taskId]));
+  const n = (await q(`select count(*)::int as n from public.reopen_requests where task_id = $1 and status = 'pending'`, [taskId])).rows[0].n;
+  assert(n === 0, 'pending request should be closed');
+});
+
+await check('removed members cannot request or see requests', async () => {
+  await as(goneId, async () => {
+    await rejects(q(`select public.request_reopen($1, 'hi')`, [taskId]), /permission/);
+    assert((await q(`select count(*)::int as n from public.reopen_requests`)).rows[0].n === 0, 'should see nothing');
+  });
+});
+
+console.log('\nTasks: who assigned / who updated');
+
+await check('assigned_by is always the caller, even if the app tries to set it', async () => {
+  await as(zedId, async () => {
+    await rejects(q(`insert into public.task_assignees (task_id, user_id, assigned_by) values ($1, $2, $3)`, [taskId, miaId, adminId]), /permission denied/);
+    await q(`insert into public.task_assignees (task_id, user_id) values ($1, $2) on conflict do nothing`, [taskId, adminId]);
+  });
+  const r = (await q(`select assigned_by from public.task_assignees where task_id = $1 and user_id = $2`, [taskId, adminId])).rows[0];
+  assert(r.assigned_by === zedId, JSON.stringify(r));
+});
+
+await check('updated_by and updated_at follow the last change (edits and comments)', async () => {
+  await as(miaId, () => q(`update public.tasks set priority = 'low' where id = $1`, [taskId]));
+  assert((await q(`select updated_by from public.tasks where id = $1`, [taskId])).rows[0].updated_by === miaId);
+  const before = (await q(`select updated_at from public.tasks where id = $1`, [taskId])).rows[0].updated_at;
+  await new Promise((r) => setTimeout(r, 15));
+  await as(zedId, () => q(`insert into public.comments (task_id, body) values ($1, 'ping')`, [taskId]));
+  const after = (await q(`select updated_at from public.tasks where id = $1`, [taskId])).rows[0].updated_at;
+  assert(new Date(after) > new Date(before), 'a comment should bump updated_at');
 });
 
 console.log('\nTasks: checklist, comments, deleting');

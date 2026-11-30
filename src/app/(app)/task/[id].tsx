@@ -13,7 +13,9 @@ import {
   useAddComment,
   useChecklist,
   useDeleteComment,
+  useDecideReopen,
   useDeleteTask,
+  useRequestReopen,
   useProjects,
   useReviewTask,
   useSetAssignees,
@@ -21,9 +23,9 @@ import {
   useUpdateTask,
   type TaskPatch,
 } from '@/features/tasks/api';
-import { allowedStatusMoves, isOverdue } from '@/features/tasks/logic';
+import { allowedStatusMoves, assignersOf, isOverdue } from '@/features/tasks/logic';
 import { PRIORITIES, PRIORITY_LABEL, STATUS_LABEL, type TaskStatus } from '@/features/tasks/types';
-import { formatDay, formatTimestamp } from '@/lib/dates';
+import { formatDay, formatTimestamp, timeAgo } from '@/lib/dates';
 import { useAuth } from '@/providers/AuthProvider';
 import { useTheme } from '@/providers/ThemeProvider';
 import { radius, spacing } from '@/theme/colors';
@@ -54,6 +56,8 @@ export default function TaskDetailScreen() {
   const addComment = useAddComment(id ?? '');
   const deleteComment = useDeleteComment(id ?? '');
   const review = useReviewTask(id ?? '');
+  const requestReopen = useRequestReopen(id ?? '');
+  const decideReopen = useDecideReopen(id ?? '');
 
   const [picker, setPicker] = useState<Picker>(null);
   const [error, setError] = useState<string | null>(null);
@@ -63,6 +67,9 @@ export default function TaskDetailScreen() {
   const [comment, setComment] = useState('');
   const [reviewNote, setReviewNote] = useState('');
   const [showHistory, setShowHistory] = useState(false);
+  const [reopenReason, setReopenReason] = useState('');
+  const [askReopen, setAskReopen] = useState(false);
+  const [decisionNote, setDecisionNote] = useState('');
 
   const detail = query.data;
   const task = detail?.task;
@@ -97,6 +104,28 @@ export default function TaskDetailScreen() {
     setError(null);
     update.mutate(p, { onError: failure });
   };
+  const isDone = task.status === 'done';
+  const pendingReopen = detail.reopenRequests.find((r) => r.status === 'pending');
+  const lastAnswered = detail.reopenRequests.find((r) => r.status !== 'pending');
+  const sendReopenRequest = () => {
+    setError(null);
+    requestReopen.mutate(reopenReason, {
+      onSuccess: () => {
+        setReopenReason('');
+        setAskReopen(false);
+      },
+      onError: failure,
+    });
+  };
+  const decide = (approve: boolean) => {
+    if (!pendingReopen) return;
+    setError(null);
+    decideReopen.mutate(
+      { requestId: pendingReopen.id, approve, note: decisionNote },
+      { onSuccess: () => setDecisionNote(''), onError: failure },
+    );
+  };
+  const assigners = assignersOf(task).map((a) => dir.nameOf(a)).filter(Boolean);
   const doneCount = detail.checklist.filter((c) => c.done).length;
 
   const saveTitle = () => {
@@ -179,6 +208,83 @@ export default function TaskDetailScreen() {
         {task.completed_at ? <Pill label={`Finished ${formatTimestamp(task.completed_at)}`} tone="success" /> : null}
       </View>
 
+      <View
+        style={{
+          backgroundColor: colors.surfaceAlt,
+          borderRadius: radius.md,
+          padding: spacing.md,
+          marginBottom: spacing.md,
+          gap: 4,
+        }}
+      >
+        <Text style={{ color: colors.textMuted, fontSize: 13 }}>
+          Created by {dir.nameOf(task.created_by) || 'someone'} · {formatTimestamp(task.created_at)}
+        </Text>
+        {assigners.length ? (
+          <Text style={{ color: colors.textMuted, fontSize: 13 }}>Assigned by {assigners.join(', ')}</Text>
+        ) : null}
+        <Text style={{ color: colors.textMuted, fontSize: 13 }}>
+          Updated {timeAgo(task.updated_at)}
+          {task.updated_by ? ` by ${dir.nameOf(task.updated_by)}` : ''} ({formatTimestamp(task.updated_at)})
+        </Text>
+      </View>
+
+      {isDone ? (
+        <Card>
+          <Text style={{ color: colors.text, fontSize: 16, fontWeight: '700' }}>This task is done</Text>
+          <Text style={{ color: colors.textMuted, marginTop: 6, lineHeight: 20 }}>
+            {isAdmin
+              ? 'It is locked for members. You can reopen it at any time.'
+              : 'It is locked. Only an admin can reopen it. You can ask for that below.'}
+          </Text>
+          {pendingReopen ? (
+            <View style={{ marginTop: 10 }}>
+              <Banner kind="info">
+                {dir.nameOf(pendingReopen.requested_by) || 'Someone'} asked to reopen it ({timeAgo(pendingReopen.created_at)}): “{pendingReopen.reason}”
+              </Banner>
+              {isAdmin ? (
+                <>
+                  <TextField label="Note (optional)" value={decisionNote} onChangeText={setDecisionNote} multiline maxLength={1000} />
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <Button title="Approve reopen" onPress={() => decide(true)} loading={decideReopen.isPending} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Button title="Deny" variant="secondary" onPress={() => decide(false)} disabled={decideReopen.isPending} />
+                    </View>
+                  </View>
+                </>
+              ) : (
+                <Text style={{ color: colors.textMuted, fontSize: 13 }}>Waiting for an admin to answer.</Text>
+              )}
+            </View>
+          ) : !isAdmin ? (
+            <View style={{ marginTop: 10 }}>
+              {lastAnswered?.status === 'denied' ? (
+                <Banner kind="error">
+                  Your last request was denied{lastAnswered.decision_note ? `: “${lastAnswered.decision_note}”` : '.'}
+                </Banner>
+              ) : null}
+              {askReopen ? (
+                <>
+                  <TextField label="Why does it need to be reopened?" value={reopenReason} onChangeText={setReopenReason} multiline maxLength={1000} autoFocus />
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <Button title="Send request" onPress={sendReopenRequest} loading={requestReopen.isPending} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Button title="Cancel" variant="secondary" onPress={() => setAskReopen(false)} />
+                    </View>
+                  </View>
+                </>
+              ) : (
+                <Button title="Request reopen" variant="secondary" onPress={() => setAskReopen(true)} />
+              )}
+            </View>
+          ) : null}
+        </Card>
+      ) : null}
+
       {canReview ? (
         <Card>
           <Text style={{ color: colors.text, fontSize: 16, fontWeight: '700' }}>Review this task</Text>
@@ -208,8 +314,8 @@ export default function TaskDetailScreen() {
           {showMoves.map((m) => (
             <Button
               key={m}
-              title={MOVE_LABEL[m]}
-              variant={m === 'in_review' || m === 'done' ? 'primary' : 'secondary'}
+              title={isDone ? (m === 'todo' ? 'Reopen as To Do' : m === 'in_progress' ? 'Reopen as In Progress' : 'Reopen as In Review') : MOVE_LABEL[m]}
+              variant={!isDone && (m === 'in_review' || m === 'done') ? 'primary' : 'secondary'}
               disabled={update.isPending}
               onPress={() => patch({ status: m })}
             />

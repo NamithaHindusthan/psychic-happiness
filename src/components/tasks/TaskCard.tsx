@@ -2,9 +2,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { Pressable, Text, View } from 'react-native';
 
 import { Pill } from '@/components/ui';
-import { isOverdue } from '@/features/tasks/logic';
+import { assignersOf, isOverdue } from '@/features/tasks/logic';
 import { PRIORITY_LABEL, STATUS_LABEL, type Project, type Task } from '@/features/tasks/types';
-import { formatDay } from '@/lib/dates';
+import { formatDay, timeAgo } from '@/lib/dates';
 import { useTheme } from '@/providers/ThemeProvider';
 import { radius, spacing } from '@/theme/colors';
 
@@ -80,6 +80,19 @@ export function TaskCard({ task, project, nameOf, onPress, onLongPress, showStat
         </View>
         <AvatarStack people={task.assignee_ids.map((id) => ({ id, name: nameOf(id) }))} />
       </View>
+      <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 12, marginTop: 8 }}>
+        {metaLine(task, nameOf)}
+      </Text>
     </Pressable>
   );
+}
+
+/** "From Mia · updated 2 h ago by Zed" */
+export function metaLine(task: Task, nameOf: (id: string) => string): string {
+  const parts: string[] = [];
+  const from = assignersOf(task).map((id) => nameOf(id)).filter(Boolean);
+  if (from.length) parts.push(`From ${from.slice(0, 2).join(', ')}`);
+  const by = task.updated_by ? nameOf(task.updated_by) : '';
+  parts.push(`updated ${timeAgo(task.updated_at)}${by ? ` by ${by}` : ''}`);
+  return parts.join(' · ');
 }

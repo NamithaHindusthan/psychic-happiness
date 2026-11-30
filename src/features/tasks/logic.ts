@@ -8,15 +8,38 @@ export function isOverdue(task: Pick<Task, 'due_date' | 'status'>, today: string
   return !!task.due_date && task.status !== 'done' && task.due_date < today;
 }
 
-export type Scope = 'mine' | 'created' | 'review' | 'overdue' | 'all';
+export type Scope = 'mine' | 'created' | 'review' | 'overdue' | 'reopen' | 'all';
 
 export const SCOPE_LABEL: Record<Scope, string> = {
   mine: 'My tasks',
   created: 'Assigned by me',
   review: 'To review',
   overdue: 'Overdue',
+  reopen: 'Reopen requests',
   all: 'All',
 };
+
+export type SortBy = 'due' | 'updated' | 'newest';
+export const SORT_LABEL: Record<SortBy, string> = {
+  due: 'Due date',
+  updated: 'Recently updated',
+  newest: 'Newest first',
+};
+
+/** Who assigned whom. Older rows without a recorded assigner fall back to the task's creator. */
+export function assignmentsOf(task: Task): { user: string; by: string | null }[] {
+  if (task.assignments && task.assignments.length) {
+    return task.assignments.map((a) => ({ user: a.user_id, by: a.assigned_by ?? task.created_by }));
+  }
+  return task.assignee_ids.map((user) => ({ user, by: task.created_by }));
+}
+
+/** The distinct people who handed this task to someone, in order. */
+export function assignersOf(task: Task): string[] {
+  const out: string[] = [];
+  for (const a of assignmentsOf(task)) if (a.by && !out.includes(a.by)) out.push(a.by);
+  return out;
+}
 
 export type Filters = {
   scope: Scope;
@@ -24,6 +47,8 @@ export type Filters = {
   statuses: TaskStatus[];
   priorities: TaskPriority[];
   assigneeId: string | null;
+  assignedById: string | null;
+  sort: SortBy;
   label: string | null;
   projectId: string | null;
   hideDone: boolean;
@@ -35,6 +60,8 @@ export const DEFAULT_FILTERS: Filters = {
   statuses: [],
   priorities: [],
   assigneeId: null,
+  assignedById: null,
+  sort: 'due',
   label: null,
   projectId: null,
   hideDone: true,
@@ -46,38 +73,50 @@ export function activeFilterCount(f: Filters): number {
     (f.statuses.length ? 1 : 0) +
     (f.priorities.length ? 1 : 0) +
     (f.assigneeId ? 1 : 0) +
+    (f.assignedById ? 1 : 0) +
     (f.label ? 1 : 0) +
     (f.projectId ? 1 : 0) +
     (f.search.trim() ? 1 : 0)
   );
 }
 
-export function matchesScope(task: Task, scope: Scope, me: string, today: string): boolean {
+export type ScopeContext = { reopenTaskIds?: ReadonlySet<string> };
+
+export function matchesScope(task: Task, scope: Scope, me: string, today: string, ctx: ScopeContext = {}): boolean {
   switch (scope) {
     case 'mine':
       return task.assignee_ids.includes(me);
     case 'created':
-      // Tasks I created that are handed to someone else.
-      return task.created_by === me && task.assignee_ids.some((id) => id !== me);
+      // Tasks I handed to someone else.
+      return assignmentsOf(task).some((a) => a.by === me && a.user !== me);
     case 'review':
       return task.reviewer_id === me && task.status === 'in_review';
     case 'overdue':
       return isOverdue(task, today) && (task.assignee_ids.includes(me) || task.created_by === me);
+    case 'reopen':
+      return !!ctx.reopenTaskIds?.has(task.id);
     case 'all':
       return true;
   }
 }
 
-export function filterTasks(tasks: Task[], f: Filters, me: string, today: string = todayISO()): Task[] {
+export function filterTasks(
+  tasks: Task[],
+  f: Filters,
+  me: string,
+  today: string = todayISO(),
+  ctx: ScopeContext = {},
+): Task[] {
   const needle = f.search.trim().toLowerCase();
   return tasks.filter((t) => {
-    if (!matchesScope(t, f.scope, me, today)) return false;
+    if (!matchesScope(t, f.scope, me, today, ctx)) return false;
     // Scopes that are about finished work or reviews should not hide those tasks.
-    if (f.hideDone && t.status === 'done' && f.scope !== 'all' && f.scope !== 'review') return false;
+    if (f.hideDone && t.status === 'done' && f.scope !== 'all' && f.scope !== 'review' && f.scope !== 'reopen') return false;
     if (f.hideDone && t.status === 'done' && f.scope === 'all' && f.statuses.length === 0) return false;
     if (f.statuses.length && !f.statuses.includes(t.status)) return false;
     if (f.priorities.length && !f.priorities.includes(t.priority)) return false;
     if (f.assigneeId && !t.assignee_ids.includes(f.assigneeId)) return false;
+    if (f.assignedById && !assignmentsOf(t).some((a) => a.by === f.assignedById)) return false;
     if (f.label && !t.labels.includes(f.label)) return false;
     if (f.projectId && t.project_id !== f.projectId) return false;
     if (needle) {
@@ -88,9 +127,11 @@ export function filterTasks(tasks: Task[], f: Filters, me: string, today: string
   });
 }
 
-/** Overdue first, then by due date, then priority, then newest. Tasks without a date go last. */
-export function sortTasks(tasks: Task[]): Task[] {
+/** By due date (tasks without a date last), then priority, then newest; or by last change / creation. */
+export function sortTasks(tasks: Task[], by: SortBy = 'due'): Task[] {
   return [...tasks].sort((a, b) => {
+    if (by === 'updated') return a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : 0;
+    if (by === 'newest') return a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0;
     const ad = a.due_date ?? '9999-12-31';
     const bd = b.due_date ?? '9999-12-31';
     if (ad !== bd) return ad < bd ? -1 : 1;
@@ -166,6 +207,10 @@ export function allowedStatusMoves(
   me: string,
   isAdmin: boolean,
 ): TaskStatus[] {
+  // Done is locked: only an admin can reopen (members send a reopen request instead).
+  if (task.status === 'done') {
+    return isAdmin ? STATUS_ORDER.filter((s) => s !== 'done' && !(s === 'in_review' && !task.reviewer_id)) : [];
+  }
   const privileged = isAdmin || (task.reviewer_id !== null && task.reviewer_id === me);
   return STATUS_ORDER.filter((s) => {
     if (s === task.status) return false;

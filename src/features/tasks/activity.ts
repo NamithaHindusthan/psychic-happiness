@@ -47,6 +47,12 @@ export function describeActivity(
       return `${who} approved the review`;
     case 'review_sent_back':
       return `${who} sent the task back for changes`;
+    case 'reopen_requested':
+      return `${who} asked an admin to reopen this task`;
+    case 'reopen_approved':
+      return `${who} approved the reopen request and reopened the task`;
+    case 'reopen_denied':
+      return `${who} denied the reopen request`;
     default:
       return `${who} updated the task`;
   }

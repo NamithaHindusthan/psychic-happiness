@@ -5,7 +5,7 @@ import { Pressable, RefreshControl, Text, View } from 'react-native';
 import { TaskCard } from '@/components/tasks/TaskCard';
 import { Banner, Body, Card, EmptyState, Fab, Pill, Screen, Title } from '@/components/ui';
 import { useDirectory } from '@/features/people/api';
-import { useProjects, useTasks } from '@/features/tasks/api';
+import { useProjects, useReopenRequests, useTasks } from '@/features/tasks/api';
 import { dashboardCounts, upcomingFor } from '@/features/tasks/logic';
 import { useAuth } from '@/providers/AuthProvider';
 import { useTheme } from '@/providers/ThemeProvider';
@@ -58,6 +58,7 @@ export default function HomeScreen() {
   const me = profile?.id ?? '';
   const firstName = profile?.full_name.split(' ')[0] || 'there';
 
+  const reopen = useReopenRequests();
   const list = tasks.data ?? [];
   const counts = dashboardCounts(list, me);
   const upcoming = upcomingFor(list, me);
@@ -89,6 +90,9 @@ export default function HomeScreen() {
           <Stat label="Overdue" value={counts.overdue} icon="alert-circle" tone="danger" onPress={() => openTasks('overdue')} />
           <Stat label="Waiting for my review" value={counts.toReview} icon="eye" onPress={() => openTasks('review')} />
           <Stat label="Due in 7 days" value={counts.dueThisWeek} icon="calendar" onPress={() => openTasks('mine')} />
+          {isAdmin ? (
+            <Stat label="Reopen requests" value={reopen.data?.length ?? 0} icon="lock-open" onPress={() => openTasks('reopen')} />
+          ) : null}
         </View>
 
         <Text style={{ color: colors.text, fontSize: 18, fontWeight: '700', marginBottom: spacing.sm }}>Upcoming deadlines</Text>

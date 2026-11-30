@@ -78,3 +78,16 @@ export function formatTimestamp(iso: string, now: Date = new Date()): string {
   if (day === today) return `Today ${time}`;
   return `${formatDay(day, today)} ${time}`;
 }
+
+/** "just now", "5 min ago", "3 h ago", "2 days ago", then a date. */
+export function timeAgo(iso: string, now: Date = new Date()): string {
+  const diff = now.getTime() - new Date(iso).getTime();
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days} day${days === 1 ? '' : 's'} ago`;
+  return formatDay(toISODate(new Date(iso)), toISODate(now));
+}

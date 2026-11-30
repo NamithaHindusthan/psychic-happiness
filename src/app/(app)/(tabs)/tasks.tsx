@@ -9,14 +9,17 @@ import { Sheet } from '@/components/tasks/Sheet';
 import { TaskCard } from '@/components/tasks/TaskCard';
 import { Button, Chip, EmptyState, Fab, Segmented } from '@/components/ui';
 import { useDirectory } from '@/features/people/api';
-import { useMoveTask, useProjects, useTasks } from '@/features/tasks/api';
+import { useMoveTask, useProjects, useReopenRequests, useTasks } from '@/features/tasks/api';
 import {
   activeFilterCount,
   allLabels,
   DEFAULT_FILTERS,
+  allowedStatusMoves,
   filterTasks,
   SCOPE_LABEL,
+  SORT_LABEL,
   sortTasks,
+  type SortBy,
   type Filters,
   type Scope,
 } from '@/features/tasks/logic';
@@ -25,8 +28,9 @@ import { useAuth } from '@/providers/AuthProvider';
 import { useTheme } from '@/providers/ThemeProvider';
 import { fonts, radius, spacing } from '@/theme/colors';
 
-const SCOPES: Scope[] = ['mine', 'created', 'review', 'overdue', 'all'];
-const isScope = (v: unknown): v is Scope => typeof v === 'string' && (SCOPES as string[]).includes(v);
+const SORTS: SortBy[] = ['due', 'updated', 'newest'];
+const BASE_SCOPES: Scope[] = ['mine', 'created', 'review', 'overdue', 'all'];
+const isScope = (v: unknown): v is Scope => typeof v === 'string' && (['mine', 'created', 'review', 'overdue', 'reopen', 'all'] as string[]).includes(v);
 
 function toggle<T>(list: T[], item: T): T[] {
   return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
@@ -36,12 +40,13 @@ export default function TasksScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { profile } = useAuth();
+  const { profile, isAdmin } = useAuth();
   const params = useLocalSearchParams<{ scope?: string }>();
   const tasks = useTasks();
   const projects = useProjects();
   const dir = useDirectory();
   const move = useMoveTask();
+  const reopen = useReopenRequests();
   const me = profile?.id ?? '';
 
   const [view, setView] = useState<'list' | 'board'>('list');
@@ -57,21 +62,37 @@ export default function TasksScreen() {
 
   const projectMap = useMemo(() => new Map((projects.data ?? []).map((p) => [p.id, p] as const)), [projects.data]);
   const labels = useMemo(() => allLabels(tasks.data ?? []), [tasks.data]);
+  const reopenIds = useMemo(() => new Set((reopen.data ?? []).map((r) => r.task_id)), [reopen.data]);
   const visible = useMemo(
-    () => sortTasks(filterTasks(tasks.data ?? [], filters, me)),
-    [tasks.data, filters, me],
+    () => sortTasks(filterTasks(tasks.data ?? [], filters, me, undefined, { reopenTaskIds: reopenIds }), filters.sort),
+    [tasks.data, filters, me, reopenIds],
   );
+  const scopes: Scope[] = isAdmin ? [...BASE_SCOPES.slice(0, 4), 'reopen', 'all'] : BASE_SCOPES;
   const narrowing = activeFilterCount(filters);
   const refreshing = tasks.isRefetching;
   const refresh = () => {
     void tasks.refetch();
     void projects.refetch();
+    void reopen.refetch();
     void dir.refetch();
   };
 
   const open = (id: string) => router.push({ pathname: '/task/[id]', params: { id } });
-  const onMove = (id: string, status: Parameters<typeof move.mutate>[0]['status']) =>
+  const onMove = (id: string, status: Parameters<typeof move.mutate>[0]['status']) => {
+    const task = (tasks.data ?? []).find((t) => t.id === id);
+    if (task && !allowedStatusMoves(task, me, isAdmin).includes(status)) {
+      Alert.alert(
+        'Cannot move this task',
+        task.status === 'done'
+          ? 'This task is done. Open it and tap "Request reopen" to ask an admin.'
+          : task.status === 'in_review'
+            ? 'Only the reviewer can approve or send back a task in review. Open it for details.'
+            : 'Open the task to move it. Some moves need a reviewer or a review first.',
+      );
+      return;
+    }
     move.mutate({ id, status }, { onError: (e) => Alert.alert('Could not move task', e.message) });
+  };
 
   const empty = (
     <EmptyState
@@ -82,7 +103,9 @@ export default function TasksScreen() {
           ? 'Could not load tasks. Pull down to retry.'
           : filters.scope === 'review'
             ? 'Tasks waiting for your review will appear here.'
-            : 'Try another view above, or tap + to add a task.'
+            : filters.scope === 'reopen'
+              ? 'Requests to reopen finished tasks will appear here.'
+              : 'Try another view above, or tap + to add a task.'
       }
     />
   );
@@ -159,8 +182,8 @@ export default function TasksScreen() {
 
       <View style={{ height: 52 }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: spacing.lg, gap: spacing.sm, alignItems: 'center' }}>
-          {SCOPES.map((s) => (
-            <Chip key={s} label={SCOPE_LABEL[s]} selected={filters.scope === s} onPress={() => setFilters((f) => ({ ...f, scope: s }))} />
+          {scopes.map((s) => (
+            <Chip key={s} label={s === 'reopen' && reopen.data?.length ? `${SCOPE_LABEL[s]} (${reopen.data.length})` : SCOPE_LABEL[s]} selected={filters.scope === s} onPress={() => setFilters((f) => ({ ...f, scope: s }))} />
           ))}
         </ScrollView>
       </View>
@@ -208,16 +231,28 @@ export default function TasksScreen() {
             <Chip key={p} label={PRIORITY_LABEL[p]} selected={filters.priorities.includes(p)} onPress={() => setFilters((f) => ({ ...f, priorities: toggle(f.priorities, p) }))} />
           ))}
         </View>
+        <Text style={sectionStyle(colors.textMuted)}>Sort by</Text>
+        <View style={wrap}>
+          {SORTS.map((o) => (
+            <Chip key={o} label={SORT_LABEL[o]} selected={filters.sort === o} onPress={() => setFilters((f) => ({ ...f, sort: o }))} />
+          ))}
+        </View>
         <Text style={sectionStyle(colors.textMuted)}>Project</Text>
         <View style={wrap}>
           {(projects.data ?? []).filter((p) => !p.archived).map((p) => (
             <Chip key={p.id} label={p.name} color={p.color} selected={filters.projectId === p.id} onPress={() => setFilters((f) => ({ ...f, projectId: f.projectId === p.id ? null : p.id }))} />
           ))}
         </View>
-        <Text style={sectionStyle(colors.textMuted)}>Assignee</Text>
+        <Text style={sectionStyle(colors.textMuted)}>Assigned to</Text>
         <View style={wrap}>
           {dir.active.map((p) => (
-            <Chip key={p.id} label={p.full_name || p.email} selected={filters.assigneeId === p.id} onPress={() => setFilters((f) => ({ ...f, assigneeId: f.assigneeId === p.id ? null : p.id }))} />
+            <Chip key={p.id} label={p.id === me ? 'Me' : p.full_name || p.email} selected={filters.assigneeId === p.id} onPress={() => setFilters((f) => ({ ...f, assigneeId: f.assigneeId === p.id ? null : p.id }))} />
+          ))}
+        </View>
+        <Text style={sectionStyle(colors.textMuted)}>Assigned by</Text>
+        <View style={wrap}>
+          {dir.active.map((p) => (
+            <Chip key={p.id} label={p.id === me ? 'Me' : p.full_name || p.email} selected={filters.assignedById === p.id} onPress={() => setFilters((f) => ({ ...f, assignedById: f.assignedById === p.id ? null : p.id }))} />
           ))}
         </View>
         {labels.length > 0 ? (
@@ -238,7 +273,7 @@ export default function TasksScreen() {
           <Button
             title="Clear all filters"
             variant="secondary"
-            onPress={() => setFilters((f) => ({ ...DEFAULT_FILTERS, scope: f.scope }))}
+            onPress={() => setFilters((f) => ({ ...DEFAULT_FILTERS, scope: f.scope, sort: f.sort }))}
           />
         </View>
       </Sheet>

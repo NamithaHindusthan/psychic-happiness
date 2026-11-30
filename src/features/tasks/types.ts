@@ -42,7 +42,26 @@ export type Task = {
   completed_at: string | null;
   created_at: string;
   updated_at: string;
+  updated_by: string | null;
   assignee_ids: string[];
+  /** Who assigned each person, and when (assigned_by is null for rows from before this was tracked). */
+  assignments: Assignment[];
+};
+
+export type Assignment = { user_id: string; assigned_by: string | null; assigned_at: string };
+
+export type ReopenStatus = 'pending' | 'approved' | 'denied';
+
+export type ReopenRequest = {
+  id: string;
+  task_id: string;
+  requested_by: string;
+  reason: string;
+  status: ReopenStatus;
+  decided_by: string | null;
+  decision_note: string;
+  created_at: string;
+  decided_at: string | null;
 };
 
 export type ChecklistItem = {
@@ -74,11 +93,23 @@ export type ActivityEntry = {
 };
 
 export const TASK_COLUMNS =
-  'id,project_id,title,description,status,priority,start_date,due_date,reviewer_id,labels,created_by,completed_at,created_at,updated_at,task_assignees(user_id)';
+  'id,project_id,title,description,status,priority,start_date,due_date,reviewer_id,labels,created_by,completed_at,created_at,updated_at,updated_by,task_assignees(user_id,assigned_by,created_at)';
 
-type RawTask = Omit<Task, 'assignee_ids'> & { task_assignees?: { user_id: string }[] | null };
+type RawTask = Omit<Task, 'assignee_ids' | 'assignments'> & {
+  task_assignees?: { user_id: string; assigned_by?: string | null; created_at?: string }[] | null;
+};
 
 export function toTask(raw: RawTask): Task {
   const { task_assignees, ...rest } = raw;
-  return { ...rest, assignee_ids: (task_assignees ?? []).map((a) => a.user_id) };
+  const rows = task_assignees ?? [];
+  return {
+    ...rest,
+    updated_by: rest.updated_by ?? null,
+    assignee_ids: rows.map((a) => a.user_id),
+    assignments: rows.map((a) => ({
+      user_id: a.user_id,
+      assigned_by: a.assigned_by ?? null,
+      assigned_at: a.created_at ?? rest.created_at,
+    })),
+  };
 }

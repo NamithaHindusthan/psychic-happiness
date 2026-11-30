@@ -23,6 +23,9 @@ describe('describeActivity', () => {
   it('describes review steps and falls back gracefully', () => {
     expect(describeActivity(e('review_approved'), nameOf)).toBe('Asha approved the review');
     expect(describeActivity(e('review_sent_back'), nameOf)).toBe('Asha sent the task back for changes');
+    expect(describeActivity(e('reopen_requested'), nameOf)).toBe('Asha asked an admin to reopen this task');
+    expect(describeActivity(e('reopen_approved'), nameOf)).toBe('Asha approved the reopen request and reopened the task');
+    expect(describeActivity(e('reopen_denied'), nameOf)).toBe('Asha denied the reopen request');
     expect(describeActivity(e('something_new'), nameOf)).toBe('Asha updated the task');
     expect(describeActivity({ action: 'created', detail: {}, actor_id: null }, nameOf)).toBe('Someone created this task');
   });

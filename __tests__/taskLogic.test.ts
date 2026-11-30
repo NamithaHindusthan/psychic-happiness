@@ -1,5 +1,7 @@
 import {
   activeFilterCount,
+  assignersOf,
+  assignmentsOf,
   allowedStatusMoves,
   dashboardCounts,
   DEFAULT_FILTERS,
@@ -36,6 +38,8 @@ function task(p: Partial<Task>): Task {
     created_at: `2030-06-0${(n % 9) + 1}T10:00:00Z`,
     updated_at: '2030-06-01T10:00:00Z',
     assignee_ids: [],
+    assignments: [],
+    updated_by: null,
     ...p,
   };
 }
@@ -176,5 +180,46 @@ describe('initials', () => {
     expect(initials('  cher ')).toBe('C');
     expect(initials('')).toBe('?');
     expect(initials('Ana María de la Cruz')).toBe('AC');
+  });
+});
+
+describe('who assigned', () => {
+  const a = (user: string, by: string | null) => ({ user_id: user, assigned_by: by, assigned_at: '2030-06-01T10:00:00Z' });
+  it('uses the recorded assigner and falls back to the creator for old rows', () => {
+    const t = task({ created_by: 'boss', assignee_ids: ['x', 'y'], assignments: [a('x', ME), a('y', null)] });
+    expect(assignmentsOf(t)).toEqual([{ user: 'x', by: ME }, { user: 'y', by: 'boss' }]);
+    expect(assignersOf(t)).toEqual([ME, 'boss']);
+    expect(assignersOf(task({ created_by: 'boss', assignee_ids: ['x'] }))).toEqual(['boss']);
+  });
+  it('"Assigned by me" counts tasks I handed to others, and the Assigned-by filter finds a person', () => {
+    const mine = task({ created_by: OTHER, assignee_ids: [OTHER], assignments: [a(OTHER, ME)] });
+    const selfOnly = task({ created_by: ME, assignee_ids: [ME], assignments: [a(ME, ME)] });
+    const byOther = task({ created_by: OTHER, assignee_ids: [ME], assignments: [a(ME, OTHER)] });
+    const all = [mine, selfOnly, byOther];
+    expect(filterTasks(all, f({ scope: 'created' }), ME, TODAY)).toEqual([mine]);
+    expect(filterTasks(all, f({ scope: 'all', assignedById: OTHER }), ME, TODAY)).toEqual([byOther]);
+    expect(activeFilterCount(f({ assignedById: OTHER }))).toBe(1);
+  });
+});
+
+describe('reopen requests and sorting', () => {
+  it('the reopen scope shows only tasks with a pending request, even though they are done', () => {
+    const waiting = task({ status: 'done' });
+    const other = task({ status: 'done' });
+    const out = filterTasks([waiting, other], f({ scope: 'reopen' }), ME, TODAY, { reopenTaskIds: new Set([waiting.id]) });
+    expect(out).toEqual([waiting]);
+    expect(filterTasks([waiting], f({ scope: 'reopen' }), ME, TODAY)).toEqual([]);
+  });
+  it('Done is locked: members get no moves, admins can reopen', () => {
+    expect(allowedStatusMoves({ status: 'done', reviewer_id: null }, ME, false)).toEqual([]);
+    expect(allowedStatusMoves({ status: 'done', reviewer_id: ME }, ME, false)).toEqual([]);
+    expect(allowedStatusMoves({ status: 'done', reviewer_id: null }, ME, true)).toEqual(['todo', 'in_progress']);
+    expect(allowedStatusMoves({ status: 'done', reviewer_id: 'r' }, ME, true)).toEqual(['todo', 'in_progress', 'in_review']);
+  });
+  it('sorts by recently updated and by newest', () => {
+    const old = task({ updated_at: '2030-06-01T00:00:00Z', created_at: '2030-06-05T00:00:00Z' });
+    const fresh = task({ updated_at: '2030-06-09T00:00:00Z', created_at: '2030-06-02T00:00:00Z' });
+    expect(sortTasks([old, fresh], 'updated')).toEqual([fresh, old]);
+    expect(sortTasks([old, fresh], 'newest')).toEqual([old, fresh]);
   });
 });

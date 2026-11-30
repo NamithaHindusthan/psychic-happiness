@@ -10,6 +10,7 @@ import {
   type ChecklistItem,
   type Comment,
   type Project,
+  type ReopenRequest,
   type Task,
   type TaskPriority,
   type TaskStatus,
@@ -105,6 +106,7 @@ export type TaskDetail = {
   checklist: ChecklistItem[];
   comments: Comment[];
   activity: ActivityEntry[];
+  reopenRequests: ReopenRequest[];
 };
 
 export function useTaskDetail(id: string | undefined) {
@@ -113,22 +115,25 @@ export function useTaskDetail(id: string | undefined) {
     enabled: !!id,
     queryFn: async (): Promise<TaskDetail | null> => {
       const taskId = id as string;
-      const [task, checklist, comments, activity] = await Promise.all([
+      const [task, checklist, comments, activity, reopen] = await Promise.all([
         supabase.from('tasks').select(TASK_COLUMNS).eq('id', taskId).maybeSingle(),
         supabase.from('checklist_items').select('*').eq('task_id', taskId).order('position').order('created_at'),
         supabase.from('comments').select('*').eq('task_id', taskId).order('created_at', { ascending: true }),
         supabase.from('activity').select('*').eq('task_id', taskId).order('id', { ascending: false }).limit(100),
+        supabase.from('reopen_requests').select('*').eq('task_id', taskId).order('created_at', { ascending: false }).limit(20),
       ]);
       check(task.error);
       check(checklist.error);
       check(comments.error);
       check(activity.error);
+      check(reopen.error);
       if (!task.data) return null;
       return {
         task: toTask(task.data as unknown as Parameters<typeof toTask>[0]),
         checklist: (checklist.data ?? []) as ChecklistItem[],
         comments: (comments.data ?? []) as Comment[],
         activity: (activity.data ?? []) as ActivityEntry[],
+        reopenRequests: (reopen.data ?? []) as ReopenRequest[],
       };
     },
   });
@@ -303,5 +308,54 @@ export function useReviewTask(taskId: string) {
       check(error);
     },
     onSuccess: () => refreshTasks(qc, taskId),
+  });
+}
+
+// ---------- Reopening finished tasks ------------------------------------
+/** Pending reopen requests across all tasks (admins use this for their inbox). */
+export function useReopenRequests() {
+  return useQuery({
+    queryKey: ['reopen-requests'] as const,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('reopen_requests')
+        .select('*')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: true });
+      check(error);
+      return (data ?? []) as ReopenRequest[];
+    },
+  });
+}
+
+export function useRequestReopen(taskId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (reason: string) => {
+      const { error } = await supabase.rpc('request_reopen', { p_task: taskId, p_reason: reason.trim() });
+      check(error);
+    },
+    onSuccess: () => {
+      refreshTasks(qc, taskId);
+      void qc.invalidateQueries({ queryKey: ['reopen-requests'] });
+    },
+  });
+}
+
+export function useDecideReopen(taskId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { requestId: string; approve: boolean; note: string }) => {
+      const { error } = await supabase.rpc('decide_reopen', {
+        p_request: input.requestId,
+        p_approve: input.approve,
+        p_note: input.note.trim(),
+      });
+      check(error);
+    },
+    onSuccess: () => {
+      refreshTasks(qc, taskId);
+      void qc.invalidateQueries({ queryKey: ['reopen-requests'] });
+    },
   });
 }

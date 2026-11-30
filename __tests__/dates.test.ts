@@ -1,4 +1,4 @@
-import { addDays, daysBetween, formatDay, monthGrid, parseISODate, shiftMonth, toISODate } from '@/lib/dates';
+import { timeAgo, addDays, daysBetween, formatDay, monthGrid, parseISODate, shiftMonth, toISODate } from '@/lib/dates';
 
 describe('dates', () => {
   it('round-trips ISO dates in local time', () => {
@@ -38,5 +38,16 @@ describe('dates', () => {
   it('shifts months across years', () => {
     expect(shiftMonth(2030, 11, 1)).toEqual({ year: 2031, month: 0 });
     expect(shiftMonth(2030, 0, -1)).toEqual({ year: 2029, month: 11 });
+  });
+});
+
+describe('timeAgo', () => {
+  const now = new Date('2030-06-10T12:00:00Z');
+  it('describes recent and older times', () => {
+    expect(timeAgo('2030-06-10T11:59:40Z', now)).toBe('just now');
+    expect(timeAgo('2030-06-10T11:55:00Z', now)).toBe('5 min ago');
+    expect(timeAgo('2030-06-10T09:00:00Z', now)).toBe('3 h ago');
+    expect(timeAgo('2030-06-09T11:00:00Z', now)).toBe('1 day ago');
+    expect(timeAgo('2030-06-07T09:00:00Z', now)).toBe('3 days ago');
   });
 });

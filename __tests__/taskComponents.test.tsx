@@ -32,6 +32,8 @@ const base: Task = {
   created_at: '2030-01-01T00:00:00Z',
   updated_at: '2030-01-01T00:00:00Z',
   assignee_ids: ['u1', 'u2'],
+  assignments: [],
+  updated_by: null,
 };
 const names: Record<string, string> = { u1: 'Asha Rao', u2: 'Ben Kumar' };
 const nameOf = (id: string) => names[id] ?? '';
@@ -45,6 +47,11 @@ describe('TaskCard', () => {
     expect(screen.getByText('Urgent')).toBeTruthy();
     expect(screen.getByText('design')).toBeTruthy();
     expect(screen.getByText('AR')).toBeTruthy();
+  });
+  it('shows who assigned it and who updated it last', async () => {
+    const t: Task = { ...base, created_by: 'u1', updated_by: 'u2', updated_at: new Date().toISOString() };
+    await render(wrap(<TaskCard task={t} nameOf={nameOf} />));
+    expect(screen.getByText('From Asha Rao · updated just now by Ben Kumar')).toBeTruthy();
   });
   it('opens when pressed', async () => {
     const onPress = jest.fn();

@@ -17,6 +17,9 @@ You already created the project. Now configure it.
 ### 1a-2. Stage 2 update (projects, tasks, calendar)
 If you already ran `001`, also run `supabase/migrations/002_projects_tasks.sql` the same way (SQL Editor, paste, Run). It only adds new things.
 
+### 1a-3. Stage 2b update (assigned-by, Done lock)
+Then run `supabase/migrations/003_workflow.sql` the same way. It adds who-assigned / who-updated and the "Done is locked, admin approves reopen" rule.
+
 ### 1b. Make yourself the first admin
 1. Open `supabase/first_admin.sql` on GitHub, copy it, and paste into a **New query**.
 2. Replace `you@example.com` with **your real email** (keep the quotes) and tap **Run**.
@@ -137,3 +140,10 @@ Colours are deep olive `#323D25` with cream, brass and sage. Profile > Appearanc
 5. Board: long-press a card and drag to another column.
 6. Calendar: tap a day with tasks. Filters and search on the Tasks tab.
 7. Profile > Appearance: switch Dark, close and reopen the app.
+
+## Stage 2b test checklist
+1. New task: pick project, people, due (Today/Tomorrow/Next week) and priority with single taps; open More details for the rest.
+2. Tasks tab > filter button: Assigned to, Assigned by, Sort by (Due date / Recently updated / Newest).
+3. Each task shows "From <name> · updated <time> by <name>".
+4. Mark a task Done as a member, then try to reopen: you should only see Request reopen.
+5. As admin: Home > Reopen requests (or Tasks > Reopen requests), open the task, Approve or Deny.

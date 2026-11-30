@@ -4,16 +4,16 @@ import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { FieldRow, LabelsEditor, MultilineField } from '@/components/tasks/Fields';
-import { DatePickerSheet, OptionPicker, PersonPicker } from '@/components/tasks/Pickers';
-import { Banner, Body, Button, EmptyState, Screen, TextField, Title } from '@/components/ui';
+import { DatePickerSheet, PersonPicker } from '@/components/tasks/Pickers';
+import { Banner, Body, Button, Chip, EmptyState, Screen, TextField, Title } from '@/components/ui';
 import { useDirectory } from '@/features/people/api';
 import { useCreateTask, useProjects } from '@/features/tasks/api';
 import { PRIORITIES, PRIORITY_LABEL, type TaskPriority } from '@/features/tasks/types';
-import { formatDay } from '@/lib/dates';
+import { addDays, formatDay, todayISO } from '@/lib/dates';
 import { useAuth } from '@/providers/AuthProvider';
 import { useTheme } from '@/providers/ThemeProvider';
 
-type Picker = null | 'project' | 'priority' | 'start' | 'due' | 'assignees' | 'reviewer';
+type Picker = null | 'start' | 'due' | 'reviewer';
 
 const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
@@ -36,6 +36,7 @@ export default function NewTaskScreen() {
   const [assignees, setAssignees] = useState<string[]>(profile ? [profile.id] : []);
   const [reviewer, setReviewer] = useState<string | null>(null);
   const [labels, setLabels] = useState<string[]>([]);
+  const [more, setMore] = useState(false);
   const [picker, setPicker] = useState<Picker>(null);
   const [titleError, setTitleError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,62 +81,108 @@ export default function NewTaskScreen() {
     );
   }
 
-  const assigneeNames = assignees.map((id) => dir.nameOf(id)).join(', ');
+  const today = todayISO();
+  const tomorrow = addDays(today, 1);
+  const nextWeek = addDays(today, 7);
+  const toggleAssignee = (id: string) =>
+    setAssignees((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  const dueIsQuick = due === today || due === tomorrow || due === nextWeek;
+  const moreSummary = [reviewer ? `Reviewer: ${dir.nameOf(reviewer)}` : null, start ? `Starts ${formatDay(start)}` : null, labels.length ? `${labels.length} label${labels.length === 1 ? '' : 's'}` : null, description.trim() ? 'Notes' : null]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-        <Pressable onPress={() => router.back()} accessibilityRole="button" hitSlop={10}>
+        <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Close" hitSlop={10}>
           <Ionicons name="close" size={26} color={colors.text} />
         </Pressable>
       </View>
       <Title>New task</Title>
-      <Body>Fill in what you know. You can change everything later.</Body>
+      <Body>Just a title is enough. Everything else is optional.</Body>
 
       {error ? <Banner kind="error">{error}</Banner> : null}
 
-      <TextField label="Title" value={title} onChangeText={setTitle} error={titleError} placeholder="What needs to be done?" maxLength={200} autoFocus />
+      <TextField label="1. What needs to be done?" value={title} onChangeText={setTitle} error={titleError} placeholder="Task title" maxLength={200} autoFocus />
 
-      <FieldRow label="Project" icon="folder-outline" value={chosenProject?.name} onPress={() => setPicker('project')} />
-      <FieldRow label="Assignees" icon="people-outline" value={assigneeNames} placeholder="Nobody" onPress={() => setPicker('assignees')} />
-      <FieldRow label="Reviewer" icon="eye-outline" value={dir.nameOf(reviewer)} placeholder="No reviewer" onPress={() => setPicker('reviewer')} />
-      <FieldRow label="Priority" icon="flag-outline" value={PRIORITY_LABEL[priority]} onPress={() => setPicker('priority')} />
-      <FieldRow label="Start date" icon="play-outline" value={start ? formatDay(start) : ''} onPress={() => setPicker('start')} />
-      <FieldRow label="Due date" icon="calendar-outline" value={due ? formatDay(due) : ''} onPress={() => setPicker('due')} />
-      <LabelsEditor labels={labels} onChange={setLabels} />
-      <MultilineField label="Description" value={description} onChangeText={setDescription} placeholder="Add details, links or notes" />
+      <Text style={step(colors.text)}>2. Project</Text>
+      <View style={wrap}>
+        {open.map((p) => (
+          <Chip key={p.id} label={p.name} color={p.color} selected={chosenProject?.id === p.id} onPress={() => setProjectId(p.id)} />
+        ))}
+      </View>
 
-      <View style={{ height: 16 }} />
-      <Button title="Create task" onPress={onSave} loading={create.isPending} />
-      <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: 'center', marginTop: 8 }}>
-        Files, comments and the checklist can be added once the task is created.
+      <Text style={step(colors.text)}>3. Who is it for?</Text>
+      <View style={wrap}>
+        {dir.active.map((p) => (
+          <Chip
+            key={p.id}
+            label={p.id === profile?.id ? 'Me' : p.full_name || p.email}
+            selected={assignees.includes(p.id)}
+            onPress={() => toggleAssignee(p.id)}
+          />
+        ))}
+      </View>
+      <Text style={hint(colors.textMuted)}>
+        {assignees.length === 0 ? 'Nobody yet. Tap a name to assign.' : `Assigned to ${assignees.map((id) => dir.nameOf(id)).join(', ')}`}
       </Text>
 
-      <OptionPicker
-        visible={picker === 'project'}
-        title="Project"
-        options={open.map((p) => ({ value: p.id, label: p.name, color: p.color }))}
-        value={chosenProject?.id ?? null}
-        onClose={() => setPicker(null)}
-        onChange={setProjectId}
-      />
-      <OptionPicker
-        visible={picker === 'priority'}
-        title="Priority"
-        options={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABEL[p] }))}
-        value={priority}
-        onClose={() => setPicker(null)}
-        onChange={setPriority}
-      />
-      <PersonPicker
-        visible={picker === 'assignees'}
-        title="Assign to"
-        people={dir.active}
-        selected={assignees}
-        multiple
-        onClose={() => setPicker(null)}
-        onChange={setAssignees}
-      />
+      <Text style={step(colors.text)}>4. When is it due?</Text>
+      <View style={wrap}>
+        <Chip label="Today" selected={due === today} onPress={() => setDue(due === today ? null : today)} />
+        <Chip label="Tomorrow" selected={due === tomorrow} onPress={() => setDue(due === tomorrow ? null : tomorrow)} />
+        <Chip label="Next week" selected={due === nextWeek} onPress={() => setDue(due === nextWeek ? null : nextWeek)} />
+        <Chip label={due && !dueIsQuick ? formatDay(due) : 'Pick a date'} selected={!!due && !dueIsQuick} onPress={() => setPicker('due')} />
+        {due ? <Chip label="No date" onPress={() => setDue(null)} /> : null}
+      </View>
+
+      <Text style={step(colors.text)}>5. Priority</Text>
+      <View style={wrap}>
+        {PRIORITIES.map((p) => (
+          <Chip key={p} label={PRIORITY_LABEL[p]} selected={priority === p} onPress={() => setPriority(p)} />
+        ))}
+      </View>
+
+      <Pressable
+        onPress={() => setMore((m) => !m)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: more }}
+        style={{
+          marginTop: 24,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          borderColor: colors.border,
+          borderWidth: 1,
+          borderRadius: 12,
+          padding: 14,
+          backgroundColor: colors.surface,
+        }}
+      >
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.text, fontWeight: '700', fontSize: 15 }}>More details</Text>
+          <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 13, marginTop: 2 }}>
+            {moreSummary || 'Reviewer, start date, labels, notes'}
+          </Text>
+        </View>
+        <Ionicons name={more ? 'chevron-up' : 'chevron-down'} size={20} color={colors.textMuted} />
+      </Pressable>
+
+      {more ? (
+        <View style={{ marginTop: 8 }}>
+          <FieldRow label="Reviewer" icon="eye-outline" value={dir.nameOf(reviewer)} placeholder="No reviewer" onPress={() => setPicker('reviewer')} />
+          <FieldRow label="Start date" icon="play-outline" value={start ? formatDay(start) : ''} onPress={() => setPicker('start')} />
+          <LabelsEditor labels={labels} onChange={setLabels} />
+          <MultilineField label="Notes" value={description} onChangeText={setDescription} placeholder="Add details, links or notes" />
+        </View>
+      ) : null}
+
+      <View style={{ height: 20 }} />
+      <Button title="Create task" onPress={onSave} loading={create.isPending} />
+      <Text style={{ color: colors.textMuted, fontSize: 13, textAlign: 'center', marginTop: 8 }}>
+        Comments and the checklist can be added once the task is created.
+      </Text>
+
       <PersonPicker
         visible={picker === 'reviewer'}
         title="Reviewer"
@@ -151,3 +198,7 @@ export default function NewTaskScreen() {
     </Screen>
   );
 }
+
+const wrap = { flexDirection: 'row', flexWrap: 'wrap', gap: 8 } as const;
+const step = (color: string) => ({ color, fontSize: 15, fontWeight: '700', marginTop: 20, marginBottom: 8 }) as const;
+const hint = (color: string) => ({ color, fontSize: 13, marginTop: 8 }) as const;
