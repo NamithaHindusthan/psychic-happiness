@@ -1,6 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 
+import { GoogleButton } from '@/components/GoogleButton';
 import { Banner, Body, Button, LinkText, Screen, TextField, Title } from '@/components/ui';
 import { signUp } from '@/features/auth/api';
 import {
@@ -100,6 +101,7 @@ export default function SignUpScreen() {
       />
 
       <Button title="Create account" onPress={() => void onSubmit()} loading={loading} />
+      <GoogleButton />
       <LinkText title="Already have an account? Sign in" onPress={() => router.replace('/login')} />
     </Screen>
   );

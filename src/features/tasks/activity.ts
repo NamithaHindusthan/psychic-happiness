@@ -47,6 +47,10 @@ export function describeActivity(
       return `${who} approved the review`;
     case 'review_sent_back':
       return `${who} sent the task back for changes`;
+    case 'attachment_added':
+      return `${who} attached ${str(d.name) ?? 'a file'}`;
+    case 'attachment_removed':
+      return `${who} removed ${str(d.name) ?? 'a file'}`;
     case 'reopen_requested':
       return `${who} asked an admin to reopen this task`;
     case 'reopen_approved':

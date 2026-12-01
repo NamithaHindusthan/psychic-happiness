@@ -3,6 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 
+import { Attachments } from '@/components/tasks/Attachments';
 import { Avatar } from '@/components/tasks/Avatar';
 import { FieldRow, LabelsEditor, MultilineField } from '@/components/tasks/Fields';
 import { DatePickerSheet, OptionPicker, PersonPicker } from '@/components/tasks/Pickers';
@@ -369,6 +370,8 @@ export default function TaskDetailScreen() {
         </View>
       ))}
       <InlineAdd value={newItem} onChangeText={setNewItem} onSubmit={addChecklistItem} placeholder="Add a checklist item" />
+
+      <Attachments taskId={task.id} me={me} isAdmin={isAdmin} nameOf={dir.nameOf} />
 
       <Text style={sectionTitle(colors.text)}>Comments</Text>
       {detail.comments.length === 0 ? <Text style={{ color: colors.textMuted, marginBottom: 8 }}>No comments yet.</Text> : null}

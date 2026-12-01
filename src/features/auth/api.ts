@@ -1,5 +1,10 @@
+import * as Linking from 'expo-linking';
+import * as WebBrowser from 'expo-web-browser';
+
 import { authErrorMessage, classifyAuthError, type AuthErrorKind } from '@/lib/errors';
 import { supabase } from '@/lib/supabase';
+import { unregisterPush } from '@/features/notifications/push';
+import { parseAuthRedirect } from '@/lib/oauth';
 import { normalizeEmail, normalizeOtp } from '@/lib/validation';
 
 export type Result<T = void> =
@@ -91,7 +96,40 @@ export function updatePassword(newPassword: string): Promise<Result> {
   });
 }
 
+/**
+ * Google sign-in through the browser. Still invite-only: the database refuses an
+ * email that was not invited, and that comes back here as an error.
+ */
+export function signInWithGoogle(): Promise<Result<'done' | 'cancelled'>> {
+  return guard(async () => {
+    const redirectTo = Linking.createURL('auth-callback');
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo, skipBrowserRedirect: true },
+    });
+    if (error || !data?.url) return fail(error ?? { message: 'Could not start Google sign-in.' });
+    const browser = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
+    if (browser.type !== 'success') return ok<'done' | 'cancelled'>('cancelled');
+    const parsed = parseAuthRedirect(browser.url);
+    if (parsed.error) return fail({ message: parsed.error });
+    if (!parsed.code) return fail({ message: 'Google sign-in did not finish. Please try again.' });
+    const exchanged = await supabase.auth.exchangeCodeForSession(parsed.code);
+    return exchanged.error ? fail(exchanged.error) : ok<'done' | 'cancelled'>('done');
+  });
+}
+
+/** Checks the current password first, then sets the new one. */
+export function changePassword(email: string, currentPassword: string, newPassword: string): Promise<Result> {
+  return guard(async () => {
+    const check = await supabase.auth.signInWithPassword({ email: normalizeEmail(email), password: currentPassword });
+    if (check.error) return fail(check.error);
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    return error ? fail(error) : ok(undefined);
+  });
+}
+
 export async function signOut(): Promise<void> {
+  await unregisterPush();
   try {
     await supabase.auth.signOut();
   } catch {

@@ -20,6 +20,9 @@ If you already ran `001`, also run `supabase/migrations/002_projects_tasks.sql` 
 ### 1a-3. Stage 2b update (assigned-by, Done lock)
 Then run `supabase/migrations/003_workflow.sql` the same way. It adds who-assigned / who-updated and the "Done is locked, admin approves reopen" rule.
 
+### 1a-4. Stage 3 update (attachments, notifications)
+Then run `supabase/update_004_005.sql` the same way. It adds file attachments (private storage, 10 MB limit) and the notifications inbox.
+
 ### 1b. Make yourself the first admin
 1. Open `supabase/first_admin.sql` on GitHub, copy it, and paste into a **New query**.
 2. Replace `you@example.com` with **your real email** (keep the quotes) and tap **Run**.
@@ -147,3 +150,34 @@ Colours are deep olive `#323D25` with cream, brass and sage. Profile > Appearanc
 3. Each task shows "From <name> · updated <time> by <name>".
 4. Mark a task Done as a member, then try to reopen: you should only see Request reopen.
 5. As admin: Home > Reopen requests (or Tasks > Reopen requests), open the task, Approve or Deny.
+
+
+## Stage 3 setup: Google sign-in, push notifications
+Do these once. Each is optional: the app works without them, it just won't have that feature.
+
+### A. Google sign-in (still invite-only)
+1. console.cloud.google.com -> create a project called TaskNest.
+2. **APIs & Services -> OAuth consent screen** (or *Google Auth Platform*): app name `TaskNest`, your email as support and contact email, audience **External**. Then **Publish app** (basic sign-in needs no Google review).
+3. **Credentials -> Create credentials -> OAuth client ID -> Web application**, name `TaskNest`. Under *Authorized redirect URIs* add `https://<your-project>.supabase.co/auth/v1/callback`. Create, then copy the **Client ID** and **Client secret**.
+4. Supabase -> **Authentication -> Sign In / Providers -> Google**: turn on, paste both, Save.
+5. Supabase -> **Authentication -> URL Configuration -> Redirect URLs**: add `tasknest://**` and Save.
+Only emails that were invited can use Google. Anyone else sees "This email has not been invited".
+
+### B. Push notifications
+1. **Firebase**: console.firebase.google.com -> Add project `tasknest` (turn Analytics off) -> tap the Android icon -> package name `com.tasknest.app` -> Register -> **Download google-services.json**, then skip the remaining steps.
+2. **GitHub secret**: open google-services.json as text, copy everything. Repo -> Settings -> Secrets and variables -> Actions -> New secret named `GOOGLE_SERVICES_JSON` -> paste.
+3. **Firebase key for sending**: Firebase -> Project settings (gear) -> **Service accounts -> Generate new private key**. Open the downloaded file as text and copy everything.
+4. **Supabase secrets**: Edge Functions -> Secrets: add `FIREBASE_SERVICE_ACCOUNT` (paste the key file text) and `PUSH_SECRET` (any long random text, 20+ characters; remember it).
+5. **Deploy the function**: Edge Functions -> Deploy a new function -> Via Editor, name `push`. Paste the text of `supabase/functions/push/deploy.ts`, then Deploy.
+6. **Webhook**: Database -> Webhooks -> Create. Name `push-notifications`, table `notifications`, event **Insert**, type **Supabase Edge Functions**, function `push`, method POST. Add an HTTP header `x-push-secret` with the same value as `PUSH_SECRET`. Create.
+7. Run the build again, install it, open the app and allow notifications when asked.
+8. Optional daily "due today/tomorrow" reminders: enable the `pg_cron` extension (Database -> Extensions), then run `supabase/optional_due_reminders.sql`.
+
+If push is not set up, the in-app bell (Home) still shows every notification.
+
+## Stage 3 test checklist
+1. Sign in screen: **Continue with Google** with an invited email. A non-invited Google account is refused.
+2. Profile -> **Change password**, then sign out and in with the new one.
+3. Forgot password: you get a 6-digit code by email (after section 1c/1e).
+4. Task -> **Add photo / Add file**: opens, shows size and who added it; a file over 10 MB is refused; delete works for the uploader or an admin.
+5. Assign a task to someone else: they get a push and a bell entry. Comment, send for review and reopen requests do the same.

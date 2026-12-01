@@ -5,6 +5,7 @@ import { Pressable, RefreshControl, Text, View } from 'react-native';
 import { TaskCard } from '@/components/tasks/TaskCard';
 import { Banner, Body, Card, EmptyState, Fab, Pill, Screen, Title } from '@/components/ui';
 import { useDirectory } from '@/features/people/api';
+import { unreadCount, useNotifications } from '@/features/notifications/api';
 import { useProjects, useReopenRequests, useTasks } from '@/features/tasks/api';
 import { dashboardCounts, upcomingFor } from '@/features/tasks/logic';
 import { useAuth } from '@/providers/AuthProvider';
@@ -59,6 +60,8 @@ export default function HomeScreen() {
   const firstName = profile?.full_name.split(' ')[0] || 'there';
 
   const reopen = useReopenRequests();
+  const notifications = useNotifications();
+  const unread = unreadCount(notifications.data);
   const list = tasks.data ?? [];
   const counts = dashboardCounts(list, me);
   const upcoming = upcomingFor(list, me);
@@ -68,6 +71,7 @@ export default function HomeScreen() {
     void tasks.refetch();
     void projects.refetch();
     void dir.refetch();
+    void notifications.refetch();
   };
 
   const openTasks = (scope: string) => router.push({ pathname: '/tasks', params: { scope } });
@@ -79,6 +83,20 @@ export default function HomeScreen() {
           <View style={{ flex: 1 }}>
             <Title>Hello, {firstName}</Title>
           </View>
+          <Pressable
+            onPress={() => router.push('/notifications')}
+            accessibilityRole="button"
+            accessibilityLabel={unread ? `Notifications, ${unread} unread` : 'Notifications'}
+            hitSlop={8}
+            style={{ marginRight: 12 }}
+          >
+            <Ionicons name={unread ? 'notifications' : 'notifications-outline'} size={26} color={colors.text} />
+            {unread > 0 ? (
+              <View style={{ position: 'absolute', top: -4, right: -6, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: colors.danger, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}>
+                <Text style={{ color: colors.surface, fontSize: 11, fontWeight: '800' }}>{unread > 9 ? '9+' : unread}</Text>
+              </View>
+            ) : null}
+          </Pressable>
           <Pill label={isAdmin ? 'Admin' : 'Member'} tone="accent" />
         </View>
         <Body>Here is where your work stands today.</Body>

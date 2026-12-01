@@ -50,6 +50,7 @@ jobs:
           npm run typecheck
           npm run lint
           npm test
+          npm run check:push
 
       - name: Use the run number as the Android versionCode
         run: |
@@ -59,6 +60,17 @@ jobs:
             a.expo.android.versionCode = Number(process.env.GITHUB_RUN_NUMBER);
             fs.writeFileSync("app.json", JSON.stringify(a, null, 2));
           '
+
+      - name: Add Firebase file for push notifications (optional)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > google-services.json
+            node -e 'JSON.parse(require("fs").readFileSync("google-services.json","utf8")); console.log("google-services.json looks valid")'
+          else
+            echo "::warning::No GOOGLE_SERVICES_JSON secret: this build works but cannot receive push notifications. See docs/SETUP.md."
+          fi
 
       - name: Generate the native Android project
         run: npx expo prebuild --platform android --no-install
@@ -90,6 +102,10 @@ jobs:
             echo "tasknest.storePassword=$KEYSTORE_PASSWORD"
             echo "tasknest.keyAlias=$KEY_ALIAS"
             echo "tasknest.keyPassword=$KEYSTORE_PASSWORD"
+            # Keep the APK small: strip unused code and resources, compress native libraries.
+            echo "android.enableMinifyInReleaseBuilds=true"
+            echo "android.enableShrinkResourcesInReleaseBuilds=true"
+            echo "expo.useLegacyPackaging=true"
           } >> android/gradle.properties
 
       - name: Build release APK
@@ -105,6 +121,7 @@ jobs:
           "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "$APK" | head -5
           cp "$APK" TaskNest.apk
           ls -lh TaskNest.apk
+          echo "APK size: $(du -h TaskNest.apk | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish to Releases
         env:

@@ -82,6 +82,22 @@ await db.exec(`
   grant usage on schema public to anon, authenticated;
   -- Supabase grants everything on new public objects to its API roles by default;
   -- the migration must tighten this, so reproduce the default before running it.
+  create schema storage;
+  create table storage.buckets (
+    id text primary key, name text, public boolean default false,
+    file_size_limit bigint, allowed_mime_types text[]
+  );
+  create table storage.objects (
+    id uuid primary key default gen_random_uuid(),
+    bucket_id text references storage.buckets (id),
+    name text,
+    owner uuid default auth.uid()
+  );
+  alter table storage.objects enable row level security;
+  grant usage on schema storage to anon, authenticated;
+  grant select, insert, update, delete on storage.objects to anon, authenticated;
+  create function storage.foldername(name text) returns text[] language sql immutable as
+    $$ select string_to_array(name, '/') $$;
   alter default privileges in schema public grant all on tables to anon, authenticated;
   alter default privileges in schema public grant execute on functions to anon, authenticated;
 `);
@@ -563,6 +579,164 @@ await check('updated_by and updated_at follow the last change (edits and comment
   assert(new Date(after) > new Date(before), 'a comment should bump updated_at');
 });
 
+console.log('\nAttachments');
+
+let attId;
+const objPath = () => `${taskId}/${crypto.randomUUID()}-spec.pdf`;
+
+await check('the attachments bucket is private, capped at 10 MB and limited to images/documents', async () => {
+  const b = (await q(`select public, file_size_limit, allowed_mime_types from storage.buckets where id = 'attachments'`)).rows[0];
+  assert(b.public === false && Number(b.file_size_limit) === 10485760, JSON.stringify(b));
+  assert(b.allowed_mime_types.includes('application/pdf') && !b.allowed_mime_types.includes('application/x-msdownload'), 'mime list');
+});
+
+await check('a member uploads a file into a task folder and records it; uploader and history are right', async () => {
+  const path = objPath();
+  await as(zedId, async () => {
+    await q(`insert into storage.objects (bucket_id, name) values ('attachments', $1)`, [path]);
+    attId = (await q(
+      `insert into public.attachments (task_id, file_name, mime_type, size_bytes, storage_path) values ($1, 'spec.pdf', 'application/pdf', 2048, $2) returning id`,
+      [taskId, path],
+    )).rows[0].id;
+  });
+  const r = (await q(`select uploaded_by from public.attachments where id = $1`, [attId])).rows[0];
+  assert(r.uploaded_by === zedId, JSON.stringify(r));
+  assert((await activityActions(taskId)).includes('attachment_added'), 'not logged');
+});
+
+await check('uploader cannot be forged, files over 10 MB and paths outside the task are rejected', async () => {
+  await as(zedId, async () => {
+    await rejects(q(`insert into public.attachments (task_id, file_name, mime_type, size_bytes, storage_path, uploaded_by) values ($1, 'a', 'text/plain', 1, $2, $3)`, [taskId, objPath(), adminId]), /permission denied/);
+    await rejects(q(`insert into public.attachments (task_id, file_name, mime_type, size_bytes, storage_path) values ($1, 'big.pdf', 'application/pdf', 10485761, $2)`, [taskId, objPath()]), /check/);
+    await rejects(q(`insert into public.attachments (task_id, file_name, mime_type, size_bytes, storage_path) values ($1, 'x.pdf', 'application/pdf', 5, 'other-folder/x.pdf')`, [taskId]), /check/);
+  });
+});
+
+await check('uploads must go into a real task folder; strangers and removed members cannot read or upload', async () => {
+  await as(zedId, () => rejects(q(`insert into storage.objects (bucket_id, name) values ('attachments', 'not-a-task/x.pdf')`), /row-level security/));
+  await as('anon', async () => {
+    await rejects(q(`select count(*) from public.attachments`), /permission denied/);
+  });
+  await as(goneId, async () => {
+    assert((await q(`select count(*)::int as n from public.attachments`)).rows[0].n === 0, 'removed member sees files');
+    assert((await q(`select count(*)::int as n from storage.objects`)).rows[0].n === 0, 'removed member sees objects');
+    await rejects(q(`insert into storage.objects (bucket_id, name) values ('attachments', $1)`, [objPath()]), /row-level security/);
+  });
+});
+
+await check('only the uploader or an admin can delete a file', async () => {
+  const path = (await q(`select storage_path from public.attachments where id = $1`, [attId])).rows[0].storage_path;
+  await as(miaId, async () => {
+    const del = await q(`delete from public.attachments where id = $1 returning id`, [attId]);
+    assert(del.rows.length === 0, 'another member deleted the row');
+    const delObj = await q(`delete from storage.objects where name = $1 returning id`, [path]);
+    assert(delObj.rows.length === 0, 'another member deleted the object');
+  });
+  await as(zedId, async () => {
+    await q(`delete from storage.objects where name = $1`, [path]);
+    const del = await q(`delete from public.attachments where id = $1 returning id`, [attId]);
+    assert(del.rows.length === 1, 'uploader could not delete');
+  });
+  assert((await activityActions(taskId)).includes('attachment_removed'), 'not logged');
+  // an admin can delete someone else's file
+  const p2 = objPath();
+  let id2;
+  await as(zedId, async () => {
+    await q(`insert into storage.objects (bucket_id, name) values ('attachments', $1)`, [p2]);
+    id2 = (await q(`insert into public.attachments (task_id, file_name, mime_type, size_bytes, storage_path) values ($1, 'b.pdf', 'application/pdf', 5, $2) returning id`, [taskId, p2])).rows[0].id;
+  });
+  await as(adminId, async () => {
+    assert((await q(`delete from storage.objects where name = $1 returning id`, [p2])).rows.length === 1, 'admin cannot delete object');
+    assert((await q(`delete from public.attachments where id = $1 returning id`, [id2])).rows.length === 1, 'admin cannot delete row');
+  });
+});
+
+console.log('\nNotifications');
+
+const notes = async (uid) =>
+  as(uid, async () => (await q(`select kind, title, body, task_id, read_at from public.notifications order by created_at, id`)).rows);
+
+await check('assigning someone notifies them (never the person who did it)', async () => {
+  let id;
+  await as(zedId, async () => {
+    id = (await q(`insert into public.tasks (project_id, title) values ($1, 'Ship the logo') returning id`, [projectId])).rows[0].id;
+    await q(`insert into public.task_assignees (task_id, user_id) values ($1, $2), ($1, $3)`, [id, zedId, miaId]);
+  });
+  const mia = (await notes(miaId)).filter((n) => n.task_id === id);
+  assert(mia.length === 1 && mia[0].kind === 'assigned' && /Zed Member assigned you: Ship the logo/.test(mia[0].body), JSON.stringify(mia));
+  assert((await notes(zedId)).filter((n) => n.task_id === id).length === 0, 'actor was notified about own action');
+  global.noteTask = id;
+});
+
+await check('sending for review notifies the reviewer; comments notify the others but not the author', async () => {
+  const id = global.noteTask;
+  await as(zedId, () => q(`update public.tasks set reviewer_id = $2 where id = $1`, [id, adminId]));
+  await as(zedId, () => q(`update public.tasks set status = 'in_review' where id = $1`, [id]));
+  const admin = (await notes(adminId)).filter((n) => n.task_id === id);
+  assert(admin.some((n) => n.kind === 'review_requested'), JSON.stringify(admin));
+  await as(miaId, () => q(`insert into public.comments (task_id, body) values ($1, 'Looks good so far')`, [id]));
+  const zed = (await notes(zedId)).filter((n) => n.task_id === id && n.kind === 'comment');
+  assert(zed.length === 1 && /Looks good so far/.test(zed[0].body), JSON.stringify(zed));
+  assert((await notes(miaId)).filter((n) => n.kind === 'comment' && n.task_id === id).length === 0, 'author notified');
+  await as(adminId, () => q(`select public.review_task($1, true, 'great')`, [id]));
+  const zed2 = (await notes(zedId)).filter((n) => n.task_id === id).map((n) => n.kind);
+  assert(zed2.includes('review_approved'), zed2.join());
+});
+
+await check('reopen requests notify admins; the answer notifies the requester', async () => {
+  const id = global.noteTask;
+  await as(miaId, () => q(`select public.request_reopen($1, 'Need a tweak')`, [id]));
+  assert((await notes(adminId)).some((n) => n.kind === 'reopen_requested' && n.task_id === id), 'admin not told');
+  const rid = (await q(`select id from public.reopen_requests where task_id = $1 and status = 'pending'`, [id])).rows[0].id;
+  await as(adminId, () => q(`select public.decide_reopen($1, true, 'go ahead')`, [rid]));
+  const mia = (await notes(miaId)).filter((n) => n.kind === 'reopen_approved' && n.task_id === id);
+  assert(mia.length === 1 && /go ahead/.test(mia[0].body), JSON.stringify(mia));
+});
+
+await check('people only see, mark read and delete their own notifications; nobody can write them directly', async () => {
+  await as(zedId, async () => {
+    await rejects(q(`insert into public.notifications (user_id, kind, title) values ($1, 'x', 'forged')`, [zedId]), /permission denied/);
+    const seen = (await q(`select count(*)::int as n from public.notifications where user_id <> $1`, [zedId])).rows[0].n;
+    assert(seen === 0, 'saw someone else\'s notifications');
+    await q(`update public.notifications set read_at = now() where user_id = $1`, [zedId]);
+    await rejects(q(`update public.notifications set title = 'hacked'`), /permission denied/);
+  });
+  await as(miaId, async () => {
+    const touched = (await q(`update public.notifications set read_at = now() where user_id = $1 returning id`, [zedId])).rows.length;
+    assert(touched === 0, 'changed someone else\'s notification');
+  });
+  assert((await notes(zedId)).every((n) => n.read_at !== null), 'read_at not set');
+});
+
+await check('device tokens belong to the latest signed-in user and are private', async () => {
+  const token = 'fcm-token-aaaaaaaaaaaaaaaaaaaaaaaa';
+  await as(zedId, () => q(`select public.register_device($1, 'android')`, [token]));
+  await as(miaId, () => q(`select public.register_device($1, 'android')`, [token]));
+  const rows = (await q(`select user_id from public.device_tokens where token = $1`, [token])).rows;
+  assert(rows.length === 1 && rows[0].user_id === miaId, JSON.stringify(rows));
+  await as(zedId, async () => {
+    assert((await q(`select count(*)::int as n from public.device_tokens`)).rows[0].n === 0, 'saw another user\'s token');
+    await rejects(q(`insert into public.device_tokens (token, user_id) values ('fcm-token-bbbbbbbbbbbbbbbbbbbbbbbb', $1)`, [miaId]), /row-level security|permission denied/);
+  });
+  await as(goneId, () => rejects(q(`select public.register_device($1, 'android')`, ['fcm-token-cccccccccccccccccccccc']), /permission/));
+});
+
+await check('due-soon reminders are created once per task and day, for today and tomorrow only', async () => {
+  let a, b, c;
+  await as(zedId, async () => {
+    a = (await q(`insert into public.tasks (project_id, title, due_date) values ($1, 'Due today task', '2031-03-10') returning id`, [projectId])).rows[0].id;
+    b = (await q(`insert into public.tasks (project_id, title, due_date) values ($1, 'Due tomorrow task', '2031-03-11') returning id`, [projectId])).rows[0].id;
+    c = (await q(`insert into public.tasks (project_id, title, due_date) values ($1, 'Far away task', '2031-03-20') returning id`, [projectId])).rows[0].id;
+    for (const t of [a, b, c]) await q(`insert into public.task_assignees (task_id, user_id) values ($1, $2)`, [t, miaId]);
+  });
+  const first = (await q(`select public.notify_due_soon('2031-03-10') as n`)).rows[0].n;
+  const again = (await q(`select public.notify_due_soon('2031-03-10') as n`)).rows[0].n;
+  assert(first === 2 && again === 0, `first ${first}, again ${again}`);
+  const kinds = (await notes(miaId)).filter((n) => n.kind === 'due_soon').map((n) => n.title).sort();
+  assert(kinds.join() === 'Due today,Due tomorrow', kinds.join());
+  await as(zedId, () => rejects(q(`select public.notify_due_soon('2031-03-10')`), /permission denied/));
+});
+
 console.log('\nTasks: checklist, comments, deleting');
 
 await check('checklist items can be added, ticked and removed', async () => {
@@ -596,7 +770,7 @@ await check('comments: you can delete your own, not others; admin can delete any
   });
   await as(adminId, async () => {
     const adm = await q(`delete from public.comments where author_id = $1 and kind = 'comment' returning id`, [miaId]);
-    assert(adm.rows.length === 1, 'admin could not delete');
+    assert(adm.rows.length >= 1, 'admin could not delete');
   });
 });
 

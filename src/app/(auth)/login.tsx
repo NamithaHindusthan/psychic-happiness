@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 
+import { GoogleButton } from '@/components/GoogleButton';
 import { Banner, Brand, Button, LinkText, Screen, TextField } from '@/components/ui';
 import { resendSignupCode, signIn } from '@/features/auth/api';
 import { normalizeEmail, validateEmail, validateLoginPassword } from '@/lib/validation';
@@ -80,6 +81,8 @@ export default function LoginScreen() {
       {needsVerification ? (
         <Button title="Enter verification code" variant="secondary" onPress={() => void goVerify()} disabled={loading} />
       ) : null}
+
+      <GoogleButton />
 
       <View style={{ marginTop: 8 }}>
         <LinkText title="Forgot password?" onPress={() => router.push({ pathname: '/forgot-password', params: { email: normalizeEmail(email) } })} />

@@ -37,6 +37,7 @@ function RootNavigator() {
     <>
       <StatusBar style={isDark ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
+        <Stack.Screen name="auth-callback" />
         <Stack.Protected guard={signedIn} redirectTo="/login">
           <Stack.Screen name="(app)" />
         </Stack.Protected>
