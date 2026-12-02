@@ -737,6 +737,65 @@ await check('due-soon reminders are created once per task and day, for today and
   await as(zedId, () => rejects(q(`select public.notify_due_soon('2031-03-10')`), /permission denied/));
 });
 
+console.log('\nSubtasks and the hidden default project');
+
+await check('a task created without a project goes into a hidden "General" project (created once)', async () => {
+  let a, b;
+  await as(zedId, async () => {
+    a = (await q(`insert into public.tasks (title) values ('No project chosen') returning id, project_id`)).rows[0];
+    b = (await q(`insert into public.tasks (title) values ('Also no project') returning id, project_id`)).rows[0];
+  });
+  assert(a.project_id && a.project_id === b.project_id, 'same default project expected');
+  const g = (await q(`select name from public.projects where id = $1`, [a.project_id])).rows[0];
+  assert(g.name === 'General', JSON.stringify(g));
+  assert((await q(`select count(*)::int as n from public.projects where name = 'General'`)).rows[0].n === 1, 'created more than once');
+});
+
+let mainId, subId;
+await check('a subtask joins its parent project, is a full task, and cannot have subtasks of its own', async () => {
+  await as(zedId, async () => {
+    mainId = (await q(`insert into public.tasks (title) values ('Launch campaign') returning id`)).rows[0].id;
+    // the app may send any project_id; the parent's project wins
+    subId = (await q(`insert into public.tasks (title, parent_id, project_id) values ('Design banner', $1, $2) returning id`, [mainId, projectId])).rows[0].id;
+    await q(`insert into public.task_assignees (task_id, user_id) values ($1, $2)`, [subId, miaId]);
+    await rejects(q(`insert into public.tasks (title, parent_id) values ('Nested', $1)`, [subId]), /cannot have its own subtasks/);
+    await rejects(q(`insert into public.tasks (title, parent_id) values ('Orphan', gen_random_uuid())`), /not found|violates foreign key/);
+  });
+  const r = (await q(`select t.project_id = p.project_id as same from public.tasks t join public.tasks p on p.id = t.parent_id where t.id = $1`, [subId])).rows[0];
+  assert(r.same === true, 'subtask must share the parent project');
+  const n = (await notes(miaId)).filter((x) => x.task_id === subId && x.kind === 'assigned');
+  assert(n.length === 1, 'subtask assignee should be notified');
+});
+
+await check('parent_id cannot be changed afterwards', async () => {
+  await as(zedId, async () => {
+    await rejects(q(`update public.tasks set parent_id = null where id = $1`, [subId]), /permission denied/);
+    await rejects(q(`update public.tasks set parent_id = $2 where id = $1`, [mainId, subId]), /permission denied/);
+  });
+});
+
+await check('the main task cannot be Done while a subtask is open', async () => {
+  await as(zedId, () => rejects(q(`update public.tasks set status = 'done' where id = $1`, [mainId]), /Finish all subtasks/));
+  await as(zedId, () => q(`update public.tasks set status = 'done' where id = $1`, [subId]));
+  await as(zedId, () => q(`update public.tasks set status = 'done' where id = $1`, [mainId]));
+  assert((await q(`select status from public.tasks where id = $1`, [mainId])).rows[0].status === 'done');
+});
+
+await check('subtasks cannot be added to a Done task; deleting the main task deletes its subtasks', async () => {
+  await as(zedId, () => rejects(q(`insert into public.tasks (title, parent_id) values ('Late', $1)`, [mainId]), /Reopen the task/));
+  await as(adminId, () => q(`update public.tasks set status = 'todo' where id = $1`, [mainId]));
+  await as(zedId, () => q(`delete from public.tasks where id = $1`, [mainId]));
+  assert((await q(`select count(*)::int as n from public.tasks where id = $1`, [subId])).rows[0].n === 0, 'subtask should be deleted with its parent');
+});
+
+await check('earlier rules still hold (review needed, done lock)', async () => {
+  let id;
+  await as(zedId, async () => {
+    id = (await q(`insert into public.tasks (title, reviewer_id) values ('Needs review', $1) returning id`, [adminId])).rows[0].id;
+    await rejects(q(`update public.tasks set status = 'done' where id = $1`, [id]), /needs a review/);
+  });
+});
+
 console.log('\nTasks: checklist, comments, deleting');
 
 await check('checklist items can be added, ticked and removed', async () => {

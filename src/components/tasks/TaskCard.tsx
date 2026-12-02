@@ -3,7 +3,7 @@ import { Pressable, Text, View } from 'react-native';
 
 import { Pill } from '@/components/ui';
 import { assignersOf, isOverdue } from '@/features/tasks/logic';
-import { PRIORITY_LABEL, STATUS_LABEL, type Project, type Task } from '@/features/tasks/types';
+import { PRIORITY_LABEL, STATUS_LABEL, type Task } from '@/features/tasks/types';
 import { formatDay, timeAgo } from '@/lib/dates';
 import { useTheme } from '@/providers/ThemeProvider';
 import { radius, spacing } from '@/theme/colors';
@@ -12,14 +12,15 @@ import { AvatarStack } from './Avatar';
 
 type Props = {
   task: Task;
-  project?: Project;
+  parentTitle?: string;
+  progress?: { done: number; total: number };
   nameOf: (id: string) => string;
   onPress?: () => void;
   onLongPress?: (e: { nativeEvent: { pageX: number; pageY: number } }) => void;
   showStatus?: boolean;
 };
 
-export function TaskCard({ task, project, nameOf, onPress, onLongPress, showStatus = true }: Props) {
+export function TaskCard({ task, parentTitle, progress, nameOf, onPress, onLongPress, showStatus = true }: Props) {
   const { colors } = useTheme();
   const overdue = isOverdue(task);
   const priorityTone = task.priority === 'urgent' ? 'danger' : task.priority === 'high' ? 'accent' : 'neutral';
@@ -40,13 +41,10 @@ export function TaskCard({ task, project, nameOf, onPress, onLongPress, showStat
         opacity: pressed ? 0.85 : 1,
       })}
     >
-      {project ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: project.color }} />
-          <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 12, fontWeight: '600', flex: 1 }}>
-            {project.name}
-          </Text>
-        </View>
+      {parentTitle ? (
+        <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 12, fontWeight: '600', marginBottom: 6 }}>
+          Subtask of {parentTitle}
+        </Text>
       ) : null}
       <Text
         numberOfLines={2}
@@ -80,6 +78,11 @@ export function TaskCard({ task, project, nameOf, onPress, onLongPress, showStat
         </View>
         <AvatarStack people={task.assignee_ids.map((id) => ({ id, name: nameOf(id) }))} />
       </View>
+      {progress ? (
+        <Text style={{ color: colors.link, fontSize: 12, fontWeight: '700', marginTop: 8 }}>
+          Subtasks {progress.done}/{progress.total} done
+        </Text>
+      ) : null}
       <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 12, marginTop: 8 }}>
         {metaLine(task, nameOf)}
       </Text>

@@ -10,12 +10,11 @@ import { CalendarGrid } from '@/components/tasks/CalendarGrid';
 import { DatePickerSheet, PersonPicker } from '@/components/tasks/Pickers';
 import { TaskCard } from '@/components/tasks/TaskCard';
 import type { Profile } from '@/features/auth/types';
-import type { Project, Task } from '@/features/tasks/types';
+import type { Task } from '@/features/tasks/types';
 import { ThemeProvider } from '@/providers/ThemeProvider';
 
 const wrap = (ui: React.ReactElement) => <ThemeProvider>{ui}</ThemeProvider>;
 
-const project: Project = { id: 'p1', name: 'Website', color: '#5B2A52', archived: false, created_by: null, created_at: '2030-01-01' };
 const base: Task = {
   id: 't1',
   project_id: 'p1',
@@ -34,15 +33,15 @@ const base: Task = {
   assignee_ids: ['u1', 'u2'],
   assignments: [],
   updated_by: null,
+  parent_id: null,
 };
 const names: Record<string, string> = { u1: 'Asha Rao', u2: 'Ben Kumar' };
 const nameOf = (id: string) => names[id] ?? '';
 
 describe('TaskCard', () => {
-  it('shows title, project, status, priority, label and flags overdue work', async () => {
-    await render(wrap(<TaskCard task={base} project={project} nameOf={nameOf} />));
+  it('shows title, status, priority, label and flags overdue work', async () => {
+    await render(wrap(<TaskCard task={base} nameOf={nameOf} />));
     expect(screen.getByText('Write homepage')).toBeTruthy();
-    expect(screen.getByText('Website')).toBeTruthy();
     expect(screen.getByText('To Do')).toBeTruthy();
     expect(screen.getByText('Urgent')).toBeTruthy();
     expect(screen.getByText('design')).toBeTruthy();
@@ -52,6 +51,12 @@ describe('TaskCard', () => {
     const t: Task = { ...base, created_by: 'u1', updated_by: 'u2', updated_at: new Date().toISOString() };
     await render(wrap(<TaskCard task={t} nameOf={nameOf} />));
     expect(screen.getByText('From Asha Rao · updated just now by Ben Kumar')).toBeTruthy();
+  });
+  it('shows subtask progress and the main task for a subtask', async () => {
+    await render(wrap(<TaskCard task={base} progress={{ done: 2, total: 5 }} nameOf={nameOf} />));
+    expect(screen.getByText('Subtasks 2/5 done')).toBeTruthy();
+    await render(wrap(<TaskCard task={{ ...base, parent_id: 'x' }} parentTitle="Launch campaign" nameOf={nameOf} />));
+    expect(screen.getByText('Subtask of Launch campaign')).toBeTruthy();
   });
   it('opens when pressed', async () => {
     const onPress = jest.fn();
@@ -130,10 +135,10 @@ describe('Board', () => {
     { ...base, id: 't1', title: 'Alpha', status: 'todo' },
     { ...base, id: 't2', title: 'Beta', status: 'in_review', due_date: null },
   ];
-  const projects = new Map([[project.id, project]]);
+  const extras = () => ({});
 
   it('shows every column with its tasks', async () => {
-    await render(wrap(<Board tasks={tasks} projects={projects} nameOf={nameOf} onOpen={jest.fn()} onMove={jest.fn()} />));
+    await render(wrap(<Board tasks={tasks} extras={extras} nameOf={nameOf} onOpen={jest.fn()} onMove={jest.fn()} />));
     for (const label of ['To Do', 'In Progress', 'In Review', 'Done']) expect(screen.getByText(label)).toBeTruthy();
     expect(screen.getByText('Alpha')).toBeTruthy();
     expect(screen.getByText('Beta')).toBeTruthy();
@@ -141,14 +146,14 @@ describe('Board', () => {
 
   it('opens a task when tapped', async () => {
     const onOpen = jest.fn();
-    await render(wrap(<Board tasks={tasks} projects={projects} nameOf={nameOf} onOpen={onOpen} onMove={jest.fn()} />));
+    await render(wrap(<Board tasks={tasks} extras={extras} nameOf={nameOf} onOpen={onOpen} onMove={jest.fn()} />));
     await fireEvent.press(screen.getByLabelText('Alpha, To Do'));
     expect(onOpen).toHaveBeenCalledWith('t1');
   });
 
   it('moves a task when it is pressed, held, dragged onto another column and released', async () => {
     const onMove = jest.fn();
-    await render(wrap(<Board tasks={tasks} projects={projects} nameOf={nameOf} onOpen={jest.fn()} onMove={onMove} />));
+    await render(wrap(<Board tasks={tasks} extras={extras} nameOf={nameOf} onOpen={jest.fn()} onMove={onMove} />));
     const card = screen.getByLabelText('Alpha, To Do');
     await fireEvent(card, 'longPress', { nativeEvent: { pageX: 40, pageY: 200 } });
     // Third column (In Review): 16px padding + two columns of (width + 12px gap) in.
@@ -160,7 +165,7 @@ describe('Board', () => {
 
   it('does nothing when a task is dropped back on its own column', async () => {
     const onMove = jest.fn();
-    await render(wrap(<Board tasks={tasks} projects={projects} nameOf={nameOf} onOpen={jest.fn()} onMove={onMove} />));
+    await render(wrap(<Board tasks={tasks} extras={extras} nameOf={nameOf} onOpen={jest.fn()} onMove={onMove} />));
     const card = screen.getByLabelText('Alpha, To Do');
     await fireEvent(card, 'longPress', { nativeEvent: { pageX: 40, pageY: 200 } });
     await fireEvent(card, 'touchEnd', { nativeEvent: { pageX: 60, pageY: 200 } });

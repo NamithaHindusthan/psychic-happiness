@@ -140,7 +140,7 @@ export function useTaskDetail(id: string | undefined) {
 }
 
 export type TaskInput = {
-  project_id: string;
+  parent_id?: string | null;
   title: string;
   description: string;
   priority: TaskPriority;

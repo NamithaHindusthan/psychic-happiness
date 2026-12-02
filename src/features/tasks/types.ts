@@ -43,6 +43,7 @@ export type Task = {
   created_at: string;
   updated_at: string;
   updated_by: string | null;
+  parent_id: string | null;
   assignee_ids: string[];
   /** Who assigned each person, and when (assigned_by is null for rows from before this was tracked). */
   assignments: Assignment[];
@@ -93,7 +94,7 @@ export type ActivityEntry = {
 };
 
 export const TASK_COLUMNS =
-  'id,project_id,title,description,status,priority,start_date,due_date,reviewer_id,labels,created_by,completed_at,created_at,updated_at,updated_by,task_assignees(user_id,assigned_by,created_at)';
+  'id,project_id,title,description,status,priority,start_date,due_date,reviewer_id,labels,created_by,completed_at,created_at,updated_at,updated_by,parent_id,task_assignees(user_id,assigned_by,created_at)';
 
 type RawTask = Omit<Task, 'assignee_ids' | 'assignments'> & {
   task_assignees?: { user_id: string; assigned_by?: string | null; created_at?: string }[] | null;
@@ -105,6 +106,7 @@ export function toTask(raw: RawTask): Task {
   return {
     ...rest,
     updated_by: rest.updated_by ?? null,
+    parent_id: rest.parent_id ?? null,
     assignee_ids: rows.map((a) => a.user_id),
     assignments: rows.map((a) => ({
       user_id: a.user_id,

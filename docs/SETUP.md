@@ -23,6 +23,9 @@ Then run `supabase/migrations/003_workflow.sql` the same way. It adds who-assign
 ### 1a-4. Stage 3 update (attachments, notifications)
 Then run `supabase/update_004_005.sql` the same way. It adds file attachments (private storage, 10 MB limit) and the notifications inbox.
 
+### 1a-5. Stage 4 update (subtasks, no project step)
+Then run `supabase/migrations/006_subtasks.sql` the same way. Tasks no longer ask for a project (they go into a hidden "General" one), and a task can have subtasks.
+
 ### 1b. Make yourself the first admin
 1. Open `supabase/first_admin.sql` on GitHub, copy it, and paste into a **New query**.
 2. Replace `you@example.com` with **your real email** (keep the quotes) and tap **Run**.
@@ -181,3 +184,10 @@ If push is not set up, the in-app bell (Home) still shows every notification.
 3. Forgot password: you get a 6-digit code by email (after section 1c/1e).
 4. Task -> **Add photo / Add file**: opens, shows size and who added it; a file over 10 MB is refused; delete works for the uploader or an admin.
 5. Assign a task to someone else: they get a push and a bell entry. Comment, send for review and reopen requests do the same.
+
+## Stage 4 test checklist
+1. Open a task -> **Add subtask**. The subtask shows "Subtask of ..." in lists, and the main task shows "Subtasks 1/3 done".
+2. Try to mark the main task Done while a subtask is open: it tells you to finish the subtasks first.
+3. New task has no project step. Projects no longer appear anywhere.
+4. People -> invite someone -> **Send them the invite** opens WhatsApp/SMS with the download link and steps.
+5. Home shows "A new version is ready" when a newer build is published (needs the repo to be public).

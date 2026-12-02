@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 
 import { tasksByStatus } from '@/features/tasks/logic';
-import { STATUS_LABEL, STATUSES, type Project, type Task, type TaskStatus } from '@/features/tasks/types';
+import { type TaskExtras } from '@/features/tasks/logic';
+import { STATUS_LABEL, STATUSES, type Task, type TaskStatus } from '@/features/tasks/types';
 import { useTheme } from '@/providers/ThemeProvider';
 import { radius, spacing } from '@/theme/colors';
 
@@ -15,7 +16,7 @@ type Drag = { task: Task; x: number; y: number; col: number };
 
 type Props = {
   tasks: Task[];
-  projects: Map<string, Project>;
+  extras: (t: Task) => TaskExtras;
   nameOf: (id: string) => string;
   onOpen: (id: string) => void;
   onMove: (id: string, status: TaskStatus) => void;
@@ -25,7 +26,7 @@ type Props = {
  * Kanban board. Press and hold a card, then drag it onto another column and let go.
  * Tapping a card opens it (where the status can also be changed with buttons).
  */
-export function Board({ tasks, projects, nameOf, onOpen, onMove }: Props) {
+export function Board({ tasks, extras, nameOf, onOpen, onMove }: Props) {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const colWidth = Math.min(320, Math.round((width - PAD * 2) * 0.78));
@@ -144,7 +145,7 @@ export function Board({ tasks, projects, nameOf, onOpen, onMove }: Props) {
                 >
                   <TaskCard
                     task={t}
-                    project={projects.get(t.project_id)}
+                    {...extras(t)}
                     nameOf={nameOf}
                     showStatus={false}
                     onPress={() => onOpen(t.id)}
@@ -172,7 +173,7 @@ export function Board({ tasks, projects, nameOf, onOpen, onMove }: Props) {
             shadowRadius: 8,
           }}
         >
-          <TaskCard task={drag.task} project={projects.get(drag.task.project_id)} nameOf={nameOf} showStatus={false} />
+          <TaskCard task={drag.task} {...extras(drag.task)} nameOf={nameOf} showStatus={false} />
         </View>
       ) : null}
     </View>

@@ -7,9 +7,10 @@ jest.mock('react-native-safe-area-context', () => ({
 
 const mockReplace = jest.fn();
 const mockMutate = jest.fn();
+let mockParams: Record<string, string> = {};
 jest.mock('expo-router', () => ({
   useRouter: () => ({ back: jest.fn(), replace: mockReplace, push: jest.fn() }),
-  useLocalSearchParams: () => ({}),
+  useLocalSearchParams: () => mockParams,
 }));
 jest.mock('@/providers/AuthProvider', () => ({ useAuth: () => ({ profile: { id: 'me' }, isAdmin: false }) }));
 jest.mock('@/features/people/api', () => ({
@@ -22,13 +23,7 @@ jest.mock('@/features/people/api', () => ({
   }),
 }));
 jest.mock('@/features/tasks/api', () => ({
-  useProjects: () => ({
-    isSuccess: true,
-    data: [
-      { id: 'p1', name: 'Website', color: '#323D25', archived: false },
-      { id: 'p2', name: 'Launch', color: '#B08D4A', archived: false },
-    ],
-  }),
+  useTasks: () => ({ data: [{ id: '11111111-1111-1111-1111-111111111111', title: 'Launch campaign' }] }),
   useCreateTask: () => ({ mutate: mockMutate, isPending: false }),
 }));
 
@@ -41,7 +36,10 @@ const ui = () => (
   </ThemeProvider>
 );
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockParams = {};
+});
 
 describe('New task screen', () => {
   it('asks for a title first and does not create without one', async () => {
@@ -51,27 +49,38 @@ describe('New task screen', () => {
     expect(mockMutate).not.toHaveBeenCalled();
   });
 
-  it('creates a task from just a title, defaulting to the first project and to me', async () => {
+  it('creates a task from just a title, with no project step, assigned to me', async () => {
     await render(ui());
     await fireEvent.changeText(screen.getByPlaceholderText('Task title'), '  Write the homepage ');
     await fireEvent.press(screen.getByText('Create task'));
     expect(mockMutate).toHaveBeenCalledTimes(1);
     const input = mockMutate.mock.calls[0][0];
-    expect(input).toMatchObject({ project_id: 'p1', title: '  Write the homepage ', assignee_ids: ['me'], priority: 'medium', due_date: null });
+    expect(input).toMatchObject({ parent_id: null, title: '  Write the homepage ', assignee_ids: ['me'], priority: 'medium', due_date: null })
+    expect(input).not.toHaveProperty('project_id')
+    expect(screen.queryByText(/Project/)).toBeNull();
   });
 
-  it('lets you pick project, people, quick due date and priority with one tap each', async () => {
+  it('lets you pick people, quick due date and priority with one tap each', async () => {
     await render(ui());
     await fireEvent.changeText(screen.getByPlaceholderText('Task title'), 'Plan launch');
-    await fireEvent.press(screen.getByText('Launch'));
     await fireEvent.press(screen.getByText('Asha Rao'));
     await fireEvent.press(screen.getByText('Me')); // un-assign myself
     await fireEvent.press(screen.getByText('Tomorrow'));
     await fireEvent.press(screen.getByText('Urgent'));
     await fireEvent.press(screen.getByText('Create task'));
     const input = mockMutate.mock.calls[0][0];
-    expect(input).toMatchObject({ project_id: 'p2', assignee_ids: ['u2'], priority: 'urgent' });
+    expect(input).toMatchObject({ assignee_ids: ['u2'], priority: 'urgent' });
     expect(input.due_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('creates a subtask under its main task', async () => {
+    mockParams = { parent: '11111111-1111-1111-1111-111111111111' };
+    await render(ui());
+    expect(screen.getByText('New subtask')).toBeTruthy();
+    expect(screen.getByText(/Part of “Launch campaign”/)).toBeTruthy();
+    await fireEvent.changeText(screen.getByPlaceholderText('Task title'), 'Design banner');
+    await fireEvent.press(screen.getByText('Create task'));
+    expect(mockMutate.mock.calls[0][0]).toMatchObject({ parent_id: '11111111-1111-1111-1111-111111111111', title: 'Design banner' });
   });
 
   it('keeps reviewer, start date, labels and notes under "More details"', async () => {

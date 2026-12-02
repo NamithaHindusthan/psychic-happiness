@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Alert, Pressable, RefreshControl, Text, TextInput, View } from 'react-native';
 
 import { Attachments } from '@/components/tasks/Attachments';
+import { TaskCard } from '@/components/tasks/TaskCard';
 import { Avatar } from '@/components/tasks/Avatar';
 import { FieldRow, LabelsEditor, MultilineField } from '@/components/tasks/Fields';
 import { DatePickerSheet, OptionPicker, PersonPicker } from '@/components/tasks/Pickers';
@@ -17,7 +18,7 @@ import {
   useDecideReopen,
   useDeleteTask,
   useRequestReopen,
-  useProjects,
+  useTasks,
   useReviewTask,
   useSetAssignees,
   useTaskDetail,
@@ -31,7 +32,7 @@ import { useAuth } from '@/providers/AuthProvider';
 import { useTheme } from '@/providers/ThemeProvider';
 import { radius, spacing } from '@/theme/colors';
 
-type Picker = null | 'project' | 'priority' | 'start' | 'due' | 'assignees' | 'reviewer';
+type Picker = null | 'priority' | 'start' | 'due' | 'assignees' | 'reviewer';
 
 const MOVE_LABEL: Record<TaskStatus, string> = {
   todo: 'Move to To Do',
@@ -46,7 +47,7 @@ export default function TaskDetailScreen() {
   const { profile, isAdmin } = useAuth();
   const { id } = useLocalSearchParams<{ id: string }>();
   const query = useTaskDetail(id);
-  const projects = useProjects();
+  const allTasks = useTasks();
   const dir = useDirectory();
   const me = profile?.id ?? '';
 
@@ -95,7 +96,9 @@ export default function TaskDetailScreen() {
     );
   }
 
-  const project = (projects.data ?? []).find((p) => p.id === task.project_id);
+  const subtasks = (allTasks.data ?? []).filter((t) => t.parent_id === task.id);
+  const mainTask = task.parent_id ? (allTasks.data ?? []).find((t) => t.id === task.parent_id) : undefined;
+  const subtasksDone = subtasks.filter((t) => t.status === 'done').length;
   const overdue = isOverdue(task);
   // While a task is in review, the review card above is the way forward.
   const showMoves = task.status === 'in_review' ? [] : allowedStatusMoves(task, me, isAdmin);
@@ -149,7 +152,7 @@ export default function TaskDetailScreen() {
   };
 
   const confirmDelete = () =>
-    Alert.alert('Delete task?', `"${task.title}" will be permanently deleted for everyone.`, [
+    Alert.alert('Delete task?', `"${task.title}" and its subtasks will be permanently deleted for everyone.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -184,13 +187,20 @@ export default function TaskDetailScreen() {
           <Ionicons name="chevron-back" size={24} color={colors.link} />
           <Text style={{ color: colors.link, fontWeight: '700', fontSize: 16 }}>Back</Text>
         </Pressable>
-        {project ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: project.color }} />
-            <Text style={{ color: colors.textMuted, fontWeight: '600' }}>{project.name}</Text>
-          </View>
-        ) : null}
       </View>
+
+      {task.parent_id ? (
+        <Pressable
+          onPress={() => router.replace({ pathname: '/task/[id]', params: { id: task.parent_id as string } })}
+          accessibilityRole="button"
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}
+        >
+          <Ionicons name="return-up-back-outline" size={18} color={colors.link} />
+          <Text numberOfLines={1} style={{ color: colors.link, fontWeight: '700', flex: 1 }}>
+            Subtask of {mainTask?.title ?? 'a task'}
+          </Text>
+        </Pressable>
+      ) : null}
 
       {error ? <Banner kind="error">{error}</Banner> : null}
 
@@ -329,12 +339,17 @@ export default function TaskDetailScreen() {
         </Text>
       ) : null}
 
+      {task.status !== 'in_review' && task.status !== 'done' && task.reviewer_id && !showMoves.includes('done') ? (
+        <Text style={{ color: colors.textMuted, fontSize: 13, marginBottom: spacing.md }}>
+          When the work is finished, tap &quot;Send for review&quot;. {dir.nameOf(task.reviewer_id) || 'The reviewer'} approves it and the task becomes Done.
+        </Text>
+      ) : null}
+
       <FieldRow label="Assignees" icon="people-outline" value={task.assignee_ids.map((a) => dir.nameOf(a)).join(', ')} placeholder="Nobody" onPress={() => setPicker('assignees')} />
       <FieldRow label="Reviewer" icon="eye-outline" value={dir.nameOf(task.reviewer_id)} placeholder="No reviewer" onPress={() => setPicker('reviewer')} />
       <FieldRow label="Priority" icon="flag-outline" value={PRIORITY_LABEL[task.priority]} onPress={() => setPicker('priority')} />
       <FieldRow label="Start date" icon="play-outline" value={task.start_date ? formatDay(task.start_date) : ''} onPress={() => setPicker('start')} />
       <FieldRow label="Due date" icon="calendar-outline" value={task.due_date ? formatDay(task.due_date) : ''} onPress={() => setPicker('due')} />
-      <FieldRow label="Project" icon="folder-outline" value={project?.name} onPress={() => setPicker('project')} />
       <LabelsEditor labels={task.labels} onChange={(labels) => patch({ labels })} />
 
       <MultilineField
@@ -370,6 +385,41 @@ export default function TaskDetailScreen() {
         </View>
       ))}
       <InlineAdd value={newItem} onChangeText={setNewItem} onSubmit={addChecklistItem} placeholder="Add a checklist item" />
+
+      {!task.parent_id ? (
+        <View>
+          <Text style={{ color: colors.text, fontSize: 18, fontWeight: '700', marginTop: 24, marginBottom: 8 }}>
+            Subtasks{subtasks.length ? `  ${subtasksDone}/${subtasks.length} done` : ''}
+          </Text>
+          {subtasks.map((c) => (
+            <TaskCard
+              key={c.id}
+              task={c}
+              nameOf={dir.nameOf}
+              onPress={() => router.push({ pathname: '/task/[id]', params: { id: c.id } })}
+            />
+          ))}
+          {subtasks.length === 0 ? (
+            <Text style={{ color: colors.textMuted, marginBottom: 8 }}>
+              Break this task into smaller tasks. Each subtask has its own person, dates and status.
+            </Text>
+          ) : null}
+          {isDone ? (
+            <Text style={{ color: colors.textMuted, fontSize: 13 }}>Reopen this task to add subtasks.</Text>
+          ) : (
+            <Button
+              title="Add subtask"
+              variant="secondary"
+              onPress={() => router.push({ pathname: '/task/new', params: { parent: task.id } })}
+            />
+          )}
+          {subtasks.length > 0 && subtasksDone < subtasks.length ? (
+            <Text style={{ color: colors.textMuted, fontSize: 13, marginTop: 8 }}>
+              This task can be marked done once every subtask is done.
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
 
       <Attachments taskId={task.id} me={me} isAdmin={isAdmin} nameOf={dir.nameOf} />
 
@@ -429,14 +479,6 @@ export default function TaskDetailScreen() {
         </View>
       ) : null}
 
-      <OptionPicker
-        visible={picker === 'project'}
-        title="Project"
-        options={(projects.data ?? []).filter((p) => !p.archived || p.id === task.project_id).map((p) => ({ value: p.id, label: p.name, color: p.color }))}
-        value={task.project_id}
-        onClose={() => setPicker(null)}
-        onChange={(project_id) => patch({ project_id })}
-      />
       <OptionPicker
         visible={picker === 'priority'}
         title="Priority"

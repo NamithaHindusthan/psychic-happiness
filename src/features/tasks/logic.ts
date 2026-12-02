@@ -12,7 +12,7 @@ export type Scope = 'mine' | 'created' | 'review' | 'overdue' | 'reopen' | 'all'
 
 export const SCOPE_LABEL: Record<Scope, string> = {
   mine: 'My tasks',
-  created: 'Assigned by me',
+  created: 'I assigned',
   review: 'To review',
   overdue: 'Overdue',
   reopen: 'Reopen requests',
@@ -228,4 +228,23 @@ function addDaysISO(value: string, days: number): string {
   const dt = new Date(y, m - 1, d + days);
   const p = (n: number) => String(n).padStart(2, '0');
   return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`;
+}
+
+export type TaskExtras = { parentTitle?: string; progress?: { done: number; total: number } };
+
+/** For each task: the title of its main task (if it is a subtask) and its subtask progress (if it has any). */
+export function buildExtras(tasks: Task[]): (t: Task) => TaskExtras {
+  const titles = new Map(tasks.map((t) => [t.id, t.title] as const));
+  const progress = new Map<string, { done: number; total: number }>();
+  for (const t of tasks) {
+    if (!t.parent_id) continue;
+    const p = progress.get(t.parent_id) ?? { done: 0, total: 0 };
+    p.total += 1;
+    if (t.status === 'done') p.done += 1;
+    progress.set(t.parent_id, p);
+  }
+  return (t) => ({
+    parentTitle: t.parent_id ? titles.get(t.parent_id) : undefined,
+    progress: progress.get(t.id),
+  });
 }

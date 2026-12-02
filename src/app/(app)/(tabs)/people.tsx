@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, RefreshControl, Text, View } from 'react-native';
+import { Alert, RefreshControl, Share, Text, View } from 'react-native';
 
 import { Banner, Body, Button, Card, Pill, Screen, TextField, Title } from '@/components/ui';
 import type { AppRole, Profile } from '@/features/auth/types';
@@ -11,6 +11,7 @@ import {
   useSetAccess,
   useSetRole,
 } from '@/features/people/api';
+import { inviteMessage } from '@/lib/config';
 import { validateEmail } from '@/lib/validation';
 import { useAuth } from '@/providers/AuthProvider';
 import { useTheme } from '@/providers/ThemeProvider';
@@ -28,6 +29,7 @@ export default function PeopleScreen() {
   const [email, setEmail] = useState('');
   const [role, setRoleChoice] = useState<AppRole>('member');
   const [emailError, setEmailError] = useState<string | null>(null);
+  const [invitedEmail, setInvitedEmail] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'success'; text: string } | null>(null);
 
   if (!isAdmin) {
@@ -47,6 +49,7 @@ export default function PeopleScreen() {
 
   const onInvite = () => {
     setMessage(null);
+    setInvitedEmail(null);
     const problem = validateEmail(email);
     setEmailError(problem);
     if (problem) return;
@@ -58,6 +61,7 @@ export default function PeopleScreen() {
             kind: 'success',
             text: `${email.trim().toLowerCase()} can now create an account in the app.`,
           });
+          setInvitedEmail(email.trim().toLowerCase());
           setEmail('');
         },
         onError: (e) => setMessage({ kind: 'error', text: e.message }),
@@ -124,6 +128,14 @@ export default function PeopleScreen() {
       <Body>Invite teammates and manage who has access.</Body>
 
       {message ? <Banner kind={message.kind}>{message.text}</Banner> : null}
+      {invitedEmail ? (
+        <View style={{ marginBottom: 12 }}>
+          <Button
+            title="Send them the invite (WhatsApp, SMS...)"
+            onPress={() => void Share.share({ message: inviteMessage(invitedEmail) })}
+          />
+        </View>
+      ) : null}
 
       <Card>
         <Text style={{ color: colors.text, fontSize: 16, fontWeight: '700', marginBottom: 12 }}>Invite someone</Text>

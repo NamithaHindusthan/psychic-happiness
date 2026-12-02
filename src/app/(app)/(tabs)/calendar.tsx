@@ -6,8 +6,8 @@ import { CalendarGrid, type DayMark } from '@/components/tasks/CalendarGrid';
 import { TaskCard } from '@/components/tasks/TaskCard';
 import { Card, EmptyState, Fab, Screen, Segmented, Title } from '@/components/ui';
 import { useDirectory } from '@/features/people/api';
-import { useProjects, useTasks } from '@/features/tasks/api';
-import { isOverdue, sortTasks, tasksByDay } from '@/features/tasks/logic';
+import { useTasks } from '@/features/tasks/api';
+import { buildExtras, isOverdue, sortTasks, tasksByDay } from '@/features/tasks/logic';
 import { formatDay, shiftMonth, todayISO } from '@/lib/dates';
 import { useAuth } from '@/providers/AuthProvider';
 import { useTheme } from '@/providers/ThemeProvider';
@@ -18,7 +18,6 @@ export default function CalendarScreen() {
   const { colors } = useTheme();
   const { profile } = useAuth();
   const tasks = useTasks();
-  const projects = useProjects();
   const dir = useDirectory();
   const me = profile?.id ?? '';
 
@@ -40,12 +39,11 @@ export default function CalendarScreen() {
     return out;
   }, [byDay, today]);
 
-  const projectMap = new Map((projects.data ?? []).map((p) => [p.id, p] as const));
+  const extras = buildExtras(tasks.data ?? []);
   const dayTasks = sortTasks(byDay[selected] ?? []);
   const undated = pool.filter((t) => !t.due_date && t.status !== 'done').length;
   const refresh = () => {
     void tasks.refetch();
-    void projects.refetch();
   };
 
   return (
@@ -87,7 +85,7 @@ export default function CalendarScreen() {
             <TaskCard
               key={t.id}
               task={t}
-              project={projectMap.get(t.project_id)}
+              {...extras(t)}
               nameOf={dir.nameOf}
               onPress={() => router.push({ pathname: '/task/[id]', params: { id: t.id } })}
             />

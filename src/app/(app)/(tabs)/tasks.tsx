@@ -9,12 +9,13 @@ import { Sheet } from '@/components/tasks/Sheet';
 import { TaskCard } from '@/components/tasks/TaskCard';
 import { Button, Chip, EmptyState, Fab, Segmented } from '@/components/ui';
 import { useDirectory } from '@/features/people/api';
-import { useMoveTask, useProjects, useReopenRequests, useTasks } from '@/features/tasks/api';
+import { useMoveTask, useReopenRequests, useTasks } from '@/features/tasks/api';
 import {
   activeFilterCount,
   allLabels,
   DEFAULT_FILTERS,
   allowedStatusMoves,
+  buildExtras,
   filterTasks,
   SCOPE_LABEL,
   SORT_LABEL,
@@ -43,7 +44,6 @@ export default function TasksScreen() {
   const { profile, isAdmin } = useAuth();
   const params = useLocalSearchParams<{ scope?: string }>();
   const tasks = useTasks();
-  const projects = useProjects();
   const dir = useDirectory();
   const move = useMoveTask();
   const reopen = useReopenRequests();
@@ -60,7 +60,7 @@ export default function TasksScreen() {
     if (isScope(params.scope)) setFilters((f) => ({ ...f, scope: params.scope as Scope }));
   }
 
-  const projectMap = useMemo(() => new Map((projects.data ?? []).map((p) => [p.id, p] as const)), [projects.data]);
+  const extras = useMemo(() => buildExtras(tasks.data ?? []), [tasks.data]);
   const labels = useMemo(() => allLabels(tasks.data ?? []), [tasks.data]);
   const reopenIds = useMemo(() => new Set((reopen.data ?? []).map((r) => r.task_id)), [reopen.data]);
   const visible = useMemo(
@@ -72,7 +72,6 @@ export default function TasksScreen() {
   const refreshing = tasks.isRefetching;
   const refresh = () => {
     void tasks.refetch();
-    void projects.refetch();
     void reopen.refetch();
     void dir.refetch();
   };
@@ -115,14 +114,6 @@ export default function TasksScreen() {
       <View style={{ paddingHorizontal: spacing.lg }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <Text style={{ color: colors.text, fontSize: 28, fontWeight: '700', fontFamily: fonts.display }}>Tasks</Text>
-          <Pressable
-            onPress={() => router.push('/projects')}
-            accessibilityRole="button"
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 6, padding: 8 }}
-          >
-            <Ionicons name="folder-open-outline" size={20} color={colors.link} />
-            <Text style={{ color: colors.link, fontWeight: '700', fontSize: 15 }}>Projects</Text>
-          </Pressable>
         </View>
 
         <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm, alignItems: 'center' }}>
@@ -207,13 +198,18 @@ export default function TasksScreen() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} />}
           ListEmptyComponent={empty}
           renderItem={({ item }) => (
-            <TaskCard task={item} project={projectMap.get(item.project_id)} nameOf={dir.nameOf} onPress={() => open(item.id)} />
+            <TaskCard task={item} {...extras(item)} nameOf={dir.nameOf} onPress={() => open(item.id)} />
           )}
         />
       ) : visible.length === 0 ? (
         empty
       ) : (
-        <Board tasks={visible} projects={projectMap} nameOf={dir.nameOf} onOpen={open} onMove={onMove} />
+        <>
+          <Text style={{ color: colors.textMuted, fontSize: 12, textAlign: 'center', paddingBottom: 6 }}>
+            Tip: press and hold a card, then drag it to another column.
+          </Text>
+          <Board tasks={visible} extras={extras} nameOf={dir.nameOf} onOpen={open} onMove={onMove} />
+        </>
       )}
 
       <Fab label="New task" onPress={() => router.push('/task/new')} />
@@ -235,12 +231,6 @@ export default function TasksScreen() {
         <View style={wrap}>
           {SORTS.map((o) => (
             <Chip key={o} label={SORT_LABEL[o]} selected={filters.sort === o} onPress={() => setFilters((f) => ({ ...f, sort: o }))} />
-          ))}
-        </View>
-        <Text style={sectionStyle(colors.textMuted)}>Project</Text>
-        <View style={wrap}>
-          {(projects.data ?? []).filter((p) => !p.archived).map((p) => (
-            <Chip key={p.id} label={p.name} color={p.color} selected={filters.projectId === p.id} onPress={() => setFilters((f) => ({ ...f, projectId: f.projectId === p.id ? null : p.id }))} />
           ))}
         </View>
         <Text style={sectionStyle(colors.textMuted)}>Assigned to</Text>

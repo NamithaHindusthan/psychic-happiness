@@ -1,5 +1,6 @@
 import {
   activeFilterCount,
+  buildExtras,
   assignersOf,
   assignmentsOf,
   allowedStatusMoves,
@@ -40,6 +41,7 @@ function task(p: Partial<Task>): Task {
     assignee_ids: [],
     assignments: [],
     updated_by: null,
+    parent_id: null,
     ...p,
   };
 }
@@ -221,5 +223,18 @@ describe('reopen requests and sorting', () => {
     const fresh = task({ updated_at: '2030-06-09T00:00:00Z', created_at: '2030-06-02T00:00:00Z' });
     expect(sortTasks([old, fresh], 'updated')).toEqual([fresh, old]);
     expect(sortTasks([old, fresh], 'newest')).toEqual([old, fresh]);
+  });
+});
+
+describe('subtask extras', () => {
+  it('counts subtask progress on the main task and names the main task on a subtask', () => {
+    const main = task({ title: 'Launch campaign' });
+    const s1 = task({ parent_id: main.id, status: 'done' });
+    const s2 = task({ parent_id: main.id, status: 'todo' });
+    const lone = task({});
+    const extras = buildExtras([main, s1, s2, lone]);
+    expect(extras(main)).toEqual({ parentTitle: undefined, progress: { done: 1, total: 2 } });
+    expect(extras(s2)).toEqual({ parentTitle: 'Launch campaign', progress: undefined });
+    expect(extras(lone)).toEqual({ parentTitle: undefined, progress: undefined });
   });
 });
